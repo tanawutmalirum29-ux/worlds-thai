@@ -1,0 +1,395 @@
+/* The entry screen has one viewport; scrolling resumes normally inside a room. */
+html.home-active, html.home-active body { min-height: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
+html.home-active { scrollbar-gutter: auto; }
+html.home-active #root { min-height: 0; height: 100%; overflow: clip; }
+.home-shell {
+  --home-room-row-height: 76px;
+  position: fixed;
+  top: var(--home-viewport-top, 0px);
+  left: var(--home-viewport-left, 0px);
+  width: min(100%, var(--home-viewport-width, 100vw));
+  height: var(--home-viewport-height, 100dvh);
+  min-height: 0;
+  max-height: var(--home-viewport-height, 100dvh);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+}
+.home-shell > .topbar {
+  grid-row: 1;
+  min-height: 65px;
+  height: 65px;
+  flex: none;
+}
+.home-shell > .footer { display: none; }
+.home-shell:has(> .game-update-notice) { grid-template-rows: auto auto minmax(0, 1fr); }
+.home-shell > .game-update-notice {
+  position: relative;
+  grid-row: 2;
+  inset: auto;
+  width: min(900px, calc(100% - 28px));
+  min-height: 52px;
+  margin: 0 auto;
+  padding: 3px 10px;
+  box-shadow: none;
+  line-height: 1.5;
+}
+.home-shell .game-update-mark { display: none; }
+.home-shell:has(> .game-update-notice) > .home-main { grid-row: 3; }
+.home-shell .home-main {
+  grid-row: 2;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  padding-block: 18px;
+}
+.home-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  align-items: center;
+  min-height: 0;
+  height: 100%;
+  width: 100%;
+}
+.home-layout > .welcome-copy { display: none; }
+.home-card {
+  width: min(100%, 510px);
+  height: 100%;
+  max-height: 680px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 23px 26px;
+  margin: 0;
+  border-radius: 23px;
+}
+.home-card-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex: none; }
+.home-card-heading h2 { margin: 0; font-size: 22px; font-weight: 500; line-height: 1.4; }
+.home-card-heading > span { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.home-card .room-mode-switch { flex: none; margin: 14px 0 16px; padding: 4px; }
+.home-card .room-mode { min-height: 44px; padding: 9px 6px; font-size: 13px; }
+.home-body { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 0; }
+.home-identity { position: relative; flex: none; min-width: 0; }
+.home-identity .nickname-heading { margin-bottom: 7px; }
+.home-identity .nickname-heading label { font-size: 12px; }
+.home-identity .nickname-heading small { font-size: 10px; }
+.home-name-row { display: flex; align-items: stretch; gap: 8px; min-width: 0; }
+.home-name-row #nickname { flex: 1; min-width: 0; width: 100%; min-height: 48px; padding: 10px 13px; font-size: 16px; }
+.home-name-done { display: none; flex: none; min-height: 44px; padding: 9px 13px; border: 1px solid #bccaf7; border-radius: 11px; background: #edf2ff; color: #3657b5; font-size: 13px; font-weight: 500; }
+.home-identity .nickname-validation-slot { min-height: 18px; margin-top: 4px; font-size: 11px; line-height: 1.55; }
+.home-content { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
+.home-config { display: flex; flex: none; flex-direction: column; min-width: 0; }
+.home-mode-field { min-width: 0; }
+.home-mode-field > label, .home-mode-field > span { display: block; margin-bottom: 7px; color: #5d6d89; font-size: 12px; font-weight: 500; }
+.home-mode-trigger {
+  width: 100%;
+  min-height: 64px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 13px;
+  border: 1px solid #cbd6f7;
+  border-radius: 12px;
+  background: #f5f7ff;
+  color: #46619c;
+  text-align: left;
+}
+.home-mode-trigger:hover { background: #edf2ff; border-color: #9cb1ef; }
+.home-mode-trigger .mode-symbol { flex: none; width: 34px; height: 34px; }
+.home-mode-copy { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 0; }
+.home-mode-copy strong { color: #3c507c; font: 500 17px/1.4 'Kanit', sans-serif; }
+.home-mode-copy small { color: #64748e; font-size: 11px; line-height: 1.5; }
+.home-mode-trigger > .settings-chevron { flex: none; font-size: 20px; }
+.home-settings { grid-template-columns: repeat(3, minmax(0, 1fr)); flex: none; margin-top: 14px; gap: 10px; }
+.home-settings .settings-choice-label { min-height: 20px; font-size: 11px; }
+.home-settings .settings-choice-trigger { min-height: 47px; padding: 9px 11px; font-size: 13px; }
+.home-settings-shortcut { display: none; min-height: 44px; border: 1px solid #dbe2f2; border-radius: 11px; padding: 10px 12px; background: #f8faff; color: #526c9a; font-size: 12px; font-weight: 500; }
+.home-mode-note { flex: none; margin: 13px 0 0; padding: 10px 12px; border-radius: 10px; background: #f7f8fa; color: #64718a; font-size: 11px; line-height: 1.7; }
+.home-card-actions { flex: none; min-width: 0; margin-top: 12px; }
+.home-card-actions:empty { display: none; }
+.home-card-actions > .primary-btn { margin: 0; min-height: 50px; padding: 11px 16px; font-size: 14px; }
+.home-error { margin: 0 0 8px; padding: 8px 10px; border: 1px solid #f0cfd1; border-radius: 9px; background: #fff3f2; color: #a24a53; font-size: 11px; line-height: 1.65; overflow-wrap: anywhere; }
+.home-connection { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; margin-top: 9px; color: #6c7385; font-size: 11px; line-height: 1.5; }
+.home-connection p { margin: 0; }
+.home-connection .secondary-btn { flex: none; min-height: 44px; padding: 8px 11px; font-size: 11px; }
+
+/* The room directory allocates a fixed row budget; pagination replaces scrolling. */
+.home-directory { display: flex; flex: 1; flex-direction: column; gap: 8px; min-height: 0; min-width: 0; }
+.home-directory .public-room-heading { flex: none; min-height: 20px; margin: 0; gap: 6px 10px; }
+.home-directory .public-room-heading strong { font-size: 12px; }
+.home-directory .public-room-heading > span { font-size: 10px; }
+.home-room-viewport { display: flex; flex: 1; flex-direction: column; min-height: var(--home-room-row-height); min-width: 0; }
+.home-room-list {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: 8px;
+  min-height: 0;
+  width: 100%;
+  max-height: none;
+  padding: 0;
+  overflow: visible;
+}
+.home-room-list .public-room-card { height: var(--home-room-row-height); min-height: var(--home-room-row-height); max-height: var(--home-room-row-height); flex: none; gap: 10px; padding: 9px 10px; border-radius: 11px; }
+.home-room-list .room-avatar { width: 34px; height: 34px; font-size: 19px; border-radius: 10px; }
+.home-room-list .public-room-description { gap: 3px; }
+.home-room-list .public-room-description > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 1.5; }
+.home-room-list .room-tags { gap: 4px; flex-wrap: nowrap; min-width: 0; }
+.home-room-list .room-tags > span { font-size: 9px; line-height: 1.4; white-space: nowrap; padding: 2px 4px; }
+.home-room-list .public-room-description > small { color: #6e7a91; font-size: 10px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-room-list .public-room-join { min-height: 44px; padding: 9px 12px; font-size: 12px; }
+.home-room-pagination { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; }
+.home-room-pagination > span { color: #697b99; font-size: 11px; text-align: center; line-height: 1.5; }
+.home-room-pagination button { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 44px; min-height: 44px; padding: 8px 13px; border: 1px solid #dce5f4; border-radius: 10px; background: #f8faff; color: #5f7dab; font-size: 13px; }
+.home-room-pagination button:hover:not(:disabled) { border-color: #afc2ee; background: #edf4ff; }
+.home-room-pagination button:disabled { border-color: #ebeff6; background: #fafbfd; color: #aab7cc; }
+.home-empty { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 0; padding: 14px; width: 100%; }
+.home-empty > strong { font-size: 18px; }
+.home-empty p { max-width: 280px; margin: 0; font-size: 11px; line-height: 1.7; }
+.home-empty .secondary-btn { min-height: 44px; margin: 4px 0 0; padding: 9px 13px; font-size: 12px; }
+.home-empty .empty-room-icon { display: none; }
+.home-directory .room-skeletons { flex: 1; gap: 8px; min-height: 0; }
+.home-directory .room-skeleton { min-height: var(--home-room-row-height); height: var(--home-room-row-height); }
+
+/* Wide, tall screens retain the welcoming illustration without increasing page height. */
+@media (min-width: 1100px) and (min-height: 700px) {
+  .home-shell > .topbar { height: 78px; min-height: 78px; }
+  .home-shell .home-main { padding-block: 24px; }
+  .home-layout { grid-template-columns: minmax(0, 1fr) minmax(440px, 510px); justify-items: stretch; gap: 56px; }
+  .home-layout > .welcome-copy { display: block; align-self: center; padding: 0; text-align: left; }
+  .home-layout .welcome-copy h1 { margin: 18px 0 16px; font-size: clamp(48px, 4.8vw, 66px); }
+  .home-layout .welcome-copy .lead { margin: 0; font-size: 14px; }
+  .home-layout .word-playground { display: grid; margin: 28px 0 22px; width: min(405px, 100%); padding: 19px; }
+  .home-layout .playground-letter { min-height: 135px; }
+  .home-layout .playground-letter b { font-size: 71px; }
+  .home-layout .playground-answer { padding: 9px 12px; }
+  .home-layout .playground-answer strong { font-size: 18px; }
+  .home-layout .home-steps { justify-content: flex-start; margin-top: 20px; }
+  .home-card { justify-self: end; }
+}
+
+/* Normal phones and tablets: one compact panel fills the available space. */
+@media (max-width: 720px) {
+  .home-shell .container { width: min(550px, calc(100% - 28px)); }
+  .home-shell > .topbar { height: 62px; min-height: 62px; }
+  .home-shell .home-main { padding-block: 12px; }
+  .home-card { max-height: 640px; padding: 20px; border-radius: 20px; }
+  .home-card-heading h2 { font-size: 21px; }
+  .home-card-heading > span { font-size: 10px; }
+  .home-card .room-mode-switch { margin: 12px 0 14px; }
+  .home-mode-trigger { min-height: 60px; gap: 10px; padding: 10px 12px; }
+  .home-mode-copy strong { font-size: 16px; }
+  .home-mode-copy small { font-size: 10px; }
+  .home-settings { gap: 8px; }
+  .home-settings .settings-choice-trigger { min-height: 46px; padding: 9px 8px; font-size: 12px; }
+  .home-card-actions > .primary-btn { min-height: 49px; }
+}
+
+@media (max-width: 370px) {
+  .home-shell .container { width: calc(100% - 24px); }
+  .home-shell > .topbar { height: 58px; min-height: 58px; }
+  .home-shell .home-main { padding-block: 10px; }
+  .home-card { padding: 17px 14px; border-radius: 18px; }
+  .home-card-heading h2 { font-size: 20px; }
+  .home-card-heading > span { font-size: 9px; }
+  .home-card .room-mode { font-size: 12px; }
+  .home-mode-trigger { padding: 10px; }
+  .home-settings { gap: 6px; }
+  .home-settings .settings-choice-trigger { font-size: 11px; padding: 9px 6px; }
+  .home-settings .settings-choice-label { font-size: 10px; }
+  .home-room-list .room-avatar { display: none; }
+  .home-room-list .public-room-join { padding: 9px 10px; font-size: 11px; }
+}
+
+/* Short screens spend their height on controls, keeping secondary rules in a dialog. */
+@media (max-height: 700px) {
+  .home-shell { --home-room-row-height: 72px; }
+  .home-shell > .topbar { min-height: 56px; height: 56px; }
+  .home-shell .home-main { padding-block: 10px; }
+  .home-card { max-height: none; padding-block: 16px; }
+  .home-card-heading { display: none; }
+  .home-card .room-mode-switch { margin: 0 0 12px; }
+  .home-body { gap: 9px; }
+  .home-mode-note { display: none; }
+  .home-mode-field > label, .home-mode-field > span { margin-bottom: 5px; font-size: 11px; }
+  .home-mode-trigger { min-height: 56px; padding-block: 8px; }
+  .home-settings { margin-top: 10px; }
+  .home-settings .settings-choice-label { min-height: 17px; }
+  .home-settings .settings-choice-trigger { min-height: 44px; }
+  .home-card-actions { margin-top: 10px; }
+  .home-card-actions > .primary-btn { min-height: 46px; }
+  .home-shell:has(> .game-update-notice) .home-card { padding-block: 10px; }
+  .home-shell:has(> .game-update-notice) .home-body { gap: 6px; }
+  .home-shell:has(> .game-update-notice) .room-mode-switch { margin-bottom: 8px; }
+  .home-shell:has(> .game-update-notice) .nickname-validation-slot:empty { min-height: 0; margin: 0; }
+}
+
+@media (max-height: 500px) {
+  .home-shell { --home-room-row-height: 64px; }
+  .home-shell > .topbar { min-height: 48px; height: 48px; }
+  .home-shell .logo { font-size: 23px; }
+  .home-shell .logo-mark { width: 32px; height: 33px; font-size: 25px; border-radius: 9px; }
+  .home-shell .logo small { display: none; }
+  .home-shell .home-main { padding-block: 8px; }
+  .home-card { padding: 12px 15px; border-radius: 16px; }
+  .home-card .room-mode-switch { margin-bottom: 9px; padding: 3px; }
+  .home-body { gap: 8px; }
+  .home-identity .nickname-heading { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .home-name-row #nickname { min-height: 44px; padding-block: 8px; }
+  .home-identity .nickname-validation-slot { min-height: 0; margin-top: 4px; font-size: 10px; line-height: 1.5; }
+  .home-identity .nickname-validation-slot:empty { margin: 0; }
+  .home-config { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+  .home-mode-field > label, .home-mode-field > span { display: none; }
+  .home-mode-trigger { min-height: 49px; padding: 7px 9px; gap: 8px; }
+  .home-mode-trigger .mode-symbol { width: 29px; height: 29px; font-size: 20px; }
+  .home-mode-copy strong { font-size: 15px; }
+  .home-mode-copy small { display: none; }
+  .home-settings-shortcut { display: inline-flex; align-items: center; justify-content: center; min-height: 49px; }
+  .home-settings { display: none; }
+  .home-card-actions { margin-top: 8px; }
+  .home-card-actions > .primary-btn { min-height: 44px; padding-block: 9px; }
+  .home-directory { gap: 6px; }
+  .home-directory .public-room-heading { display: none; }
+  .home-room-list .public-room-card { padding: 6px 9px; }
+  .home-room-list .public-room-description > small { display: none; }
+  .home-room-pagination { gap: 8px; }
+  .home-empty { padding: 9px; gap: 6px; }
+  .home-empty > strong { font-size: 16px; }
+  .home-empty p { font-size: 10px; line-height: 1.5; }
+  .home-empty .secondary-btn { margin: 0; }
+  .home-connection { margin-top: 6px; font-size: 10px; }
+  .home-connection .secondary-btn { padding: 8px; }
+  .home-error { padding: 6px 8px; margin-bottom: 6px; font-size: 10px; }
+}
+
+/* Landscape uses two work areas rather than squeezing touch targets. */
+@media (min-width: 500px) and (max-height: 520px) {
+  .home-shell .container { width: min(900px, calc(100% - 28px)); }
+  .home-shell .home-main { padding-block: 8px; }
+  .home-card {
+    display: grid;
+    grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas: 'tabs content' 'identity content' 'actions content';
+    gap: 9px 18px;
+    width: 100%;
+    max-width: 900px;
+    padding: 14px 17px;
+  }
+  .home-card-heading { display: none; }
+  .home-card > .room-mode-switch { grid-area: tabs; margin: 0; }
+  .home-body { display: contents; }
+  .home-identity { grid-area: identity; align-self: start; }
+  .home-content { grid-area: content; height: 100%; align-self: stretch; }
+  .home-card-actions { grid-area: actions; margin: 0; align-self: end; }
+  .home-card > .home-connection { grid-column: 1 / -1; }
+  .home-card[data-home-mode='join'] .home-identity { align-self: center; }
+  .home-config { display: flex; flex-direction: column; gap: 10px; align-items: stretch; justify-content: center; flex: 1; }
+  .home-mode-trigger { min-height: 56px; }
+  .home-mode-copy small { display: block; font-size: 10px; }
+  .home-settings-shortcut { min-height: 44px; }
+  .home-room-list .room-avatar { display: none; }
+  .home-room-list .public-room-description > strong { font-size: 11px; }
+  .home-room-list .public-room-join { padding: 8px 9px; font-size: 11px; }
+  .home-room-list .room-tags > span { font-size: 9px; }
+  .home-room-pagination > span { font-size: 10px; }
+  .home-room-pagination button { padding: 8px 10px; }
+  .home-empty { padding: 11px; }
+  .home-empty > strong { font-size: 16px; }
+  .home-empty p { font-size: 10px; }
+  .home-shell:has(> .game-update-notice) .home-card { padding-block: 8px; gap: 6px 14px; }
+  .home-shell:has(> .game-update-notice) .room-mode-switch { margin: 0; padding: 2px; }
+  .home-shell:has(> .game-update-notice) .home-error { padding-block: 4px; margin-bottom: 4px; }
+}
+
+/* Native keyboard: the active field and its Done action take priority until blur. */
+.home-shell.home-keyboard-open .home-layout { grid-template-columns: minmax(0, 1fr); align-items: start; }
+.home-shell.home-keyboard-open .welcome-copy,
+.home-shell.home-keyboard-open .home-card-heading,
+.home-shell.home-keyboard-open .room-mode-switch,
+.home-shell.home-keyboard-open .home-content,
+.home-shell.home-keyboard-open .home-card-actions,
+.home-shell.home-keyboard-open .home-connection { display: none; }
+.home-shell.home-keyboard-open .home-card { display: block; height: auto; min-height: 0; max-height: none; max-width: 510px; padding: 16px; align-self: start; justify-self: center; }
+.home-shell.home-keyboard-open .home-body { display: block; }
+.home-shell.home-keyboard-open .home-identity { width: 100%; }
+.home-shell.home-keyboard-open .nickname-heading { position: static; width: auto; height: auto; margin-bottom: 8px; overflow: visible; clip-path: none; white-space: normal; }
+.home-shell.home-keyboard-open .home-name-done { display: inline-flex; justify-content: center; align-items: center; }
+.home-shell.home-keyboard-open .nickname-validation-slot { min-height: 0; margin-top: 5px; }
+.home-shell.home-keyboard-open .nickname-validation-slot:empty { margin: 0; }
+.home-shell.home-keyboard-open.home-viewport-tiny { grid-template-rows: minmax(0, 1fr); }
+.home-shell.home-keyboard-open.home-viewport-tiny > .topbar,
+.home-shell.home-keyboard-open.home-viewport-tiny > .game-update-notice,
+.home-shell.home-keyboard-open.home-viewport-tiny > .audio-toast-region,
+.home-shell.home-keyboard-open.home-viewport-tiny .nickname-heading small { display: none; }
+.home-shell.home-keyboard-open.home-viewport-tiny > .home-main { grid-row: 1; padding-block: 4px; }
+.home-shell.home-keyboard-open.home-viewport-tiny .home-card { padding: 10px 12px; }
+.home-shell.home-keyboard-open.home-viewport-tiny .nickname-heading { margin-bottom: 4px; }
+.home-shell.home-keyboard-open.home-viewport-tiny .home-name-row #nickname { min-height: 44px; padding-block: 8px; }
+
+/* These dialogs belong to the compact home screen, not the pre-game tutorial. */
+.home-shell .custom-popup-backdrop {
+  inset: var(--home-viewport-top, 0px) auto auto var(--home-viewport-left, 0px);
+  width: var(--home-viewport-width, 100vw);
+  height: var(--home-viewport-height, 100dvh);
+  padding: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+}
+.home-shell .home-mode-dialog, .home-shell .home-rules-dialog, .home-shell .custom-popup-picker {
+  max-height: calc(var(--home-viewport-height, 100dvh) - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+}
+.home-shell .home-mode-dialog, .home-shell .home-rules-dialog {
+  width: min(720px, calc(100vw - 24px));
+  padding: 23px;
+}
+.home-shell .home-mode-dialog .game-mode-picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 15px 0 0; }
+.home-shell .home-mode-dialog .game-mode-option { min-height: 74px; flex-direction: row; align-items: center; gap: 10px; padding: 11px 27px 11px 11px; }
+.home-shell .home-mode-dialog .mode-symbol { flex: none; width: 29px; height: 29px; font-size: 20px; }
+.home-shell .home-mode-dialog .mode-option-copy strong { font-size: 15px; }
+.home-shell .home-mode-dialog .mode-option-copy small { font-size: 10px; line-height: 1.6; }
+.home-shell .home-mode-dialog .mode-check { top: 12px; right: 9px; }
+.home-shell .home-mode-dialog .mode-preview, .home-shell .home-mode-dialog .rules-card { display: none; }
+.home-shell .home-rules-dialog { width: min(460px, calc(100vw - 24px)); }
+.home-shell .home-rules-dialog .settings-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.home-shell .home-rules-dialog .settings-choice-trigger { min-height: 44px; font-size: 13px; }
+.home-shell .home-rules-dialog .settings-choice-label { min-height: 20px; font-size: 11px; }
+
+@media (max-width: 370px) {
+  .home-shell .home-mode-dialog { padding: 19px 14px; }
+  .home-shell .home-mode-dialog .game-mode-picker { gap: 7px; }
+  .home-shell .home-mode-dialog .game-mode-option { min-height: 78px; padding: 10px 23px 10px 9px; gap: 7px; }
+  .home-shell .home-mode-dialog .mode-symbol { width: 25px; height: 26px; font-size: 18px; }
+  .home-shell .home-mode-dialog .mode-option-copy strong { font-size: 13px; }
+  .home-shell .home-mode-dialog .mode-option-copy small { font-size: 9px; }
+}
+@media (max-height: 500px) {
+  .home-shell .home-mode-dialog, .home-shell .home-rules-dialog, .home-shell .custom-popup-picker { padding: 15px; }
+  .home-shell .home-mode-dialog h2, .home-shell .home-rules-dialog h2, .home-shell .custom-popup-picker h2 { margin: 4px 0; font-size: 22px; }
+  .home-shell .home-mode-dialog .game-mode-picker { margin-top: 9px; gap: 7px; }
+  .home-shell .home-mode-dialog .game-mode-option { min-height: 46px; padding: 8px 24px 8px 9px; }
+  .home-shell .home-mode-dialog .mode-symbol, .home-shell .home-mode-dialog .mode-option-copy small { display: none; }
+  .home-shell .home-mode-dialog .mode-option-copy strong { font-size: 13px; }
+  .home-shell .home-mode-dialog .mode-check { top: 14px; right: 7px; width: 15px; height: 15px; font-size: 9px; }
+  .home-shell .custom-popup-picker .custom-popup-options { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin-top: 9px; }
+  .home-shell .custom-popup-picker .custom-popup-option { position: relative; justify-content: center; min-height: 44px; gap: 0; padding: 7px 5px; font-size: 13px; line-height: 1.4; }
+  .home-shell .custom-popup-picker .option-check { position: absolute; top: 3px; right: 3px; width: 11px; height: 11px; font-size: 8px; }
+  .home-shell .home-mode-dialog .custom-popup-footnote, .home-shell .home-rules-dialog .custom-popup-footnote, .home-shell .custom-popup-picker .custom-popup-footnote { display: none; }
+}
+@media (min-width: 500px) and (max-height: 520px) {
+  .home-shell .custom-popup-picker { width: min(690px, calc(100vw - 24px)); padding: 15px; }
+  .home-shell .custom-popup-picker .custom-popup-options { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; margin-top: 9px; }
+  .home-shell .custom-popup-picker h2 { margin: 4px 0; font-size: 23px; }
+  .home-shell .home-mode-dialog { width: min(900px, calc(100vw - 24px)); padding: 15px; }
+  .home-shell .home-mode-dialog .game-mode-picker { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 9px; gap: 7px; }
+  .home-shell .home-mode-dialog .game-mode-option { min-height: 65px; padding: 8px 20px 8px 8px; gap: 6px; }
+  .home-shell .home-mode-dialog .mode-symbol { width: 24px; height: 25px; font-size: 17px; }
+  .home-shell .home-mode-dialog .mode-option-copy strong { font-size: 13px; }
+  .home-shell .home-mode-dialog .mode-option-copy small { display: none; }
+  .home-shell .home-mode-dialog .mode-check { top: 9px; right: 6px; width: 13px; height: 13px; font-size: 8px; }
+  .home-shell .home-mode-dialog h2, .home-shell .home-rules-dialog h2 { margin: 4px 0; font-size: 23px; }
+  .home-shell .home-mode-dialog .custom-popup-footnote { margin-top: 9px; font-size: 10px; }
+}

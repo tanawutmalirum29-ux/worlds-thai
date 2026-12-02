@@ -25,6 +25,7 @@ export class GameFixture {
   clockOffset = 0;
   delays = {};
   failures = {};
+  configurationFailure = false;
   nextRoom = 0;
   now() { return Date.now() + this.clockOffset; }
   latest() { return [...this.rooms.values()].at(-1); }
@@ -66,8 +67,9 @@ export class GameFixture {
     this.calls.push({ viewer, operation, args: structuredClone(args) });
     let result;
     try {
-      if (operation === 'gameAction' && this.failures[args.action] > 0) {
-        this.failures[args.action]--;
+      const failureKey = operation === 'gameAction' ? args.action : operation;
+      if (this.failures[failureKey] > 0) {
+        this.failures[failureKey]--;
         throw new Error('การเชื่อมต่อทดสอบขัดข้อง');
       }
       const data = operation === 'gameAction'
@@ -147,11 +149,13 @@ export async function createBrowserHarness(suite = 'modes') {
         localStorage.setItem('khamwai-audio-muted-v1', 'true');
       });
       await context.exposeBinding('__gameTransport', async (_source, operation, args) => {
-        const delay = fixture.delays[args?.action] || 0;
+        const delay = fixture.delays[args?.action || operation] || 0;
         if (delay) await new Promise(resolve => setTimeout(resolve, delay));
         return fixture.request(viewer, operation, args);
       });
-      await context.route('**/amplify_outputs.json', route => route.fulfill({ json: {} }));
+      await context.route('**/amplify_outputs.json', route => fixture.configurationFailure
+        ? route.fulfill({ status: 503, body: 'Configuration temporarily unavailable' })
+        : route.fulfill({ json: {} }));
       await context.route('**/version.json*', route => route.fulfill({ status: 404, body: '' }));
       await context.route(url => /\/node_modules\/\.vite\/deps\/aws-amplify\.js$/.test(url.pathname),
         route => route.fulfill({ contentType: 'application/javascript', body: 'export const Amplify={configure(){}};' }));

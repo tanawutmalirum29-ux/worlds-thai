@@ -5,8 +5,11 @@ import postcss from 'postcss';
 
 const source = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8');
 const components = readFileSync(new URL('../src/game-ui.tsx', import.meta.url), 'utf8');
+const home = readFileSync(new URL('../src/home-screen.tsx', import.meta.url), 'utf8');
+const homeViewport = readFileSync(new URL('../src/home-viewport.ts', import.meta.url), 'utf8');
 const styles = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
-const css = postcss.parse(styles);
+const homeStyles = readFileSync(new URL('../src/home-screen.css', import.meta.url), 'utf8');
+const css = postcss.parse(styles + '\n' + homeStyles);
 function rulesFor(selector, globalOnly = false) {
   const matches = [];
   css.walkRules(rule => {
@@ -24,9 +27,10 @@ function declaration(selector, property, globalOnly = true) {
 
 
 test('homepage keeps room controls and removes redundant feature pills', () => {
-  assert.match(source, /className="room-mode-switch"/);
-  assert.match(source, /สร้างห้อง<\/button>/);
-  assert.match(source, /เข้าร่วมห้อง<\/button>/);
+  assert.match(home, /className="room-mode-switch"/);
+  assert.match(home, /สร้างห้อง<\/button>/);
+  assert.match(home, /เข้าร่วมห้อง<\/button>/);
+  assert.match(home, /className="home-mode-trigger"/);
   assert.doesNotMatch(source, /className="feature-chips"/);
   assert.doesNotMatch(source, /className="divider-word"|className="join-benefits"/);
   assert.doesNotMatch(source, /เล่นง่าย ๆ|เพื่อนเห็นห้องและกดเข้าร่วม/);
@@ -52,14 +56,15 @@ test('homepage illustration is in document flow without an obsolete decorative g
   assert.notEqual(declaration('.word-playground', 'position'), 'absolute');
 });
 
-test('room setup grows with its content and keeps accessible setting triggers', () => {
-  assert.match(source, /className="room-intro"/);
-  assert.match(source, /className="room-mode-content"/);
-  for (const selector of ['.room-mode-content', '.room-intro']) {
-    for (const rule of rulesFor(selector)) {
-      rule.walkDecls('height', item => assert.doesNotMatch(item.value, /^\d+px$/, selector+' must not clip translated or enlarged text'));
-    }
-  }
+test('home follows the usable viewport while room screens retain normal scrolling', () => {
+  assert.match(source, /!game \? <HomeScreen/);
+  assert.match(source, /style=\{game\?undefined:homeViewport\.style\}/);
+  assert.match(homeViewport, /window\.visualViewport/);
+  assert.match(homeViewport, /root\.classList\.add\('home-active'\)/);
+  assert.match(homeViewport, /root\.classList\.remove\('home-active'\)/);
+  assert.match(declaration('.home-shell', 'height'), /--home-viewport-height/);
+  assert.equal(declaration('html.home-active', 'scrollbar-gutter'), 'auto');
+  assert.match(home, /className="home-settings-shortcut"/);
   assert.ok(parseFloat(declaration('.settings-choice-trigger', 'min-height')) >= 44);
   assert.equal(declaration('html', 'scrollbar-gutter'), 'stable');
 });
@@ -88,8 +93,9 @@ test('network polling skips redundant data and does not overlap requests', () =>
 });
 
 test('create and join tabs remain fully tappable on small screens', () => {
-  assert.match(source, /onClick=\{\(\)=>\{setMode\('create'\);setError\(''\);\}\}/);
-  assert.match(source, /onClick=\{\(\)=>\{setMode\('join'\);setError\(''\);\}\}/);
+  assert.match(source, /onModeChange=\{value=>\{setMode\(value\);setError\(''\);\}\}/);
+  assert.match(home, /onClick=\{\(\) => onModeChange\('create'\)\}/);
+  assert.match(home, /onClick=\{\(\) => onModeChange\('join'\)\}/);
   assert.ok(parseFloat(declaration('.room-mode', 'min-height')) >= 44);
   assert.equal(declaration('.room-mode', 'touch-action'), 'manipulation');
   assert.equal(declaration('.room-mode-switch', 'isolation'), 'isolate');
@@ -97,10 +103,12 @@ test('create and join tabs remain fully tappable on small screens', () => {
 
 test('name field flags invalid nicknames immediately and blocks room actions',()=>{
   assert.match(source,/nicknameValidationMessage\(name\.trim\(\)\.slice\(0,18\)\)/);
-  assert.match(source,/aria-invalid=\{Boolean\(invalidNicknameMessage\)\}/);
-  assert.match(source,/id="nickname-validation"/);
-  assert.match(source,/className="nickname-validation-slot"/);
-  assert.match(source,/disabled=\{working\|\|status!=='ready'\|\|Boolean\(invalidNicknameMessage\)\}/);
+  assert.match(home,/aria-invalid=\{Boolean\(nicknameMessage\)\}/);
+  assert.match(home,/id="nickname-validation"/);
+  assert.match(home,/className="nickname-validation-slot"/);
+  assert.match(home,/const disabled = working \|\| status !== 'ready' \|\| Boolean\(invalidNicknameMessage\)/);
+  assert.match(home,/disabled=\{disabled\}/);
+  assert.match(home,/const nicknameMessage = invalidNicknameMessage \|\| \(!name\.trim\(\) \? errorMessage : ''\)/);
   assert.ok(parseFloat(declaration('.nickname-validation-slot', 'min-height')) >= 18);
 });
 
@@ -134,7 +142,7 @@ test('every new round scrolls the first answer into view below the mobile sticky
 });
 
 test('phone and tablet inputs avoid Safari focus zoom',()=>{
-  for (const selector of ['.join-card input', '.answer-input-wrap input']) {
+  for (const selector of ['.join-card input', '.home-name-row #nickname', '.answer-input-wrap input']) {
     const sizes = rulesFor(selector).flatMap(rule => rule.nodes.filter(node => node.prop === 'font-size').map(node => node.value));
     assert.ok(sizes.length, selector+' must declare readable input text');
     for (const size of sizes) assert.ok(parseFloat(size) >= 16, selector+' must remain at least 16px');

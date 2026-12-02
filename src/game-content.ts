@@ -1,4 +1,14 @@
-import type { GameMode } from "../amplify/functions/game/logic.ts";
+import type { GameMode, GameSettings } from "../amplify/functions/game/logic.ts";
+
+/** A compact rules summary shared by the room directory and the lobby. */
+export function roomRuleSummary(settings: GameSettings) {
+  const mode = settings.mode || 'letter';
+  if (mode === 'tail') return `ผลัดกันต่อคำ · ${settings.seconds} วินาที / คน`;
+  if (mode === 'detective') return `${settings.rounds} รอบ · สูงสุด 3 เบาะแส / รอบ · ${settings.seconds} วินาที / เบาะแส`;
+  const words = mode === 'letter' ? `${settings.categories} หมวด` : mode === 'category' ? `${settings.categories} คำ` :
+    mode === 'bingo' ? 'เลือก 5 จาก 9 ช่อง' : mode === 'forbidden' ? '3 คำ' : mode === 'matching' ? 'ทายใจ 1 คำ' : 'เป้าหมาย 3 / 5 / 7 คำ';
+  return `${settings.rounds} รอบ · ${words} · ${settings.seconds} วินาที`;
+}
 
 export type TutorialStep = Readonly<{ title: string; description: string }>;
 export type GameModeContent = Readonly<{

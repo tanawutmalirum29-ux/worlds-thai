@@ -23,9 +23,16 @@ const reports = [];
 const harness = await createBrowserHarness();
 
 async function chooseMode(page, mode) {
+  const homeTrigger = page.locator('.home-mode-trigger');
+  if (await homeTrigger.isVisible()) await homeTrigger.click();
   const picker = page.getByRole('group', { name: 'เลือกโหมดเกม', exact: true });
   await picker.getByRole('button', { name: new RegExp(GAME_MODE_CONTENT[mode].label) }).click();
-  assert.equal(await picker.locator('[aria-pressed="true"]').count(), 1, 'Only one selected game mode');
+  if (await homeTrigger.isVisible()) {
+    await page.locator('.home-mode-dialog').waitFor({ state: 'detached' });
+    assert.match(await homeTrigger.getAttribute('aria-label'), new RegExp(GAME_MODE_CONTENT[mode].label));
+  } else {
+    assert.equal(await picker.locator('[aria-pressed="true"]').count(), 1, 'Only one selected game mode');
+  }
 }
 async function setting(page, label, number) {
   await page.getByRole('button', { name: new RegExp(`^เลือก${label} `) }).click();
@@ -311,7 +318,7 @@ try {
       await chooseMode(host, 'letter');
       await setting(host, 'จำนวนรอบ', 1);
       await setting(host, 'เวลาตอบ', 120);
-      await host.locator('.room-mode-content > .primary-btn').click();
+      await host.getByRole('button', { name: /^สร้างห้อง แล้วชวนเพื่อน/ }).click();
       await host.locator('.lobby-view').waitFor();
       await guest.locator('#nickname').fill('เพื่อนร่วมเกม');
       await guest.locator('.public-room-join').first().click();

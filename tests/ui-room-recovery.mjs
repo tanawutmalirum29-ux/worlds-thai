@@ -9,7 +9,7 @@ const guest = await harness.page(fixture, 'guest', { width: 390, height: 844 });
 try {
   await host.locator('#nickname').fill('เจ้าของคนแรก');
   await host.locator('.room-mode-switch').getByRole('button', { name: 'สร้างห้อง', exact: true }).click();
-  await host.locator('.room-mode-content > .primary-btn').click();
+  await host.getByRole('button', { name: /^สร้างห้อง แล้วชวนเพื่อน/ }).click();
   await host.locator('.lobby-view').waitFor();
   await guest.locator('#nickname').fill('เจ้าของคนถัดไป');
   await guest.locator('.public-room-join').first().click();
