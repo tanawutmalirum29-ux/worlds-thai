@@ -161,3 +161,45 @@ test('click and countdown effects have enough gain to be audible on small speake
     assert.ok(stats.peakGains.some(v => v >= 0.3));
   } finally { audio.dispose(); }
 });
+
+test('native buffer loops once, preserves playhead across scene, mute and visibility, and disposes', async () => {
+  const { context } = mockContext();
+  const stats = { starts: 0, stops: 0, disconnects: 0, rates: [] as number[], loop: false, duration: 0 };
+  const node = {
+    buffer: null as AudioBuffer | null, loop: false, loopStart: 0, loopEnd: 0,
+    playbackRate: { value: 1, setTargetAtTime: (v: number) => { stats.rates.push(v); } },
+    connect: () => {}, disconnect: () => { stats.disconnects++; },
+    start: (_when: number, offset: number) => {
+      stats.starts++; stats.loop = node.loop; stats.duration = node.loopEnd; assert.equal(offset, 0);
+    },
+    stop: () => { stats.stops++; },
+  };
+  Object.assign(context, {
+    createBuffer: (_channels: number, length: number, rate: number) => {
+      const data = new Float32Array(length);
+      return { duration: length/rate, getChannelData: () => data };
+    },
+    createBufferSource: () => node,
+  });
+  const audio = new GameAudio(false, () => context);
+  try {
+    audio.unlock(); audio.unlock();
+    assert.equal(stats.starts, 1);
+    assert.equal(stats.loop, true);
+    assert.equal(stats.duration, 71.68);
+    audio.setScene('playing', 20);
+    audio.setScene('playing', 5);
+    audio.setScene('playing', 4);
+    audio.setScene('final', 0);
+    assert.deepEqual(stats.rates, [1.04, 1.10, 1]);
+    audio.setHidden(true); audio.setHidden(false);
+    await Promise.resolve();
+    audio.setMuted(true); audio.setMuted(false);
+    await Promise.resolve();
+    audio.unlock();
+    assert.equal(stats.starts, 1);
+    assert.equal(stats.stops, 0);
+  } finally { audio.dispose(); }
+  assert.equal(stats.stops, 1);
+  assert.equal(stats.disconnects, 1);
+});

@@ -4,6 +4,7 @@
  * tracks, audio downloads, or background autoplay permissions are required.
  */
 import { synthesizeMusicWav, synthesizeTestWav, synthesizeClickWav } from './audio-media.ts';
+import { getMusicPcm, MUSIC_SAMPLE_RATE } from './music-score.ts';
 
 export type AudioScene = 'home' | 'lobby' | 'playing' | 'review' | 'final';
 export type AudioCue = 'tap' | 'select' | 'focus' | 'join' | 'start' | 'answer' | 'review' | 'finish' | 'timeout' | 'exit';
@@ -48,6 +49,7 @@ export class GameAudio {
   private master: GainNode | null = null;
   private interval: ReturnType<typeof setInterval> | null = null;
   private media: HTMLAudioElement | null = null;
+  private musicSource: AudioBufferSourceNode | null = null;
   private musicUrl: string | null = null;
   private testUrl: string | null = null;
   private clickUrl: string | null = null;
@@ -70,9 +72,9 @@ export class GameAudio {
   /** Must be called in a real touchstart/click/keydown gesture on iOS. */
   unlock(): void {
     if (this.disposed || this.muted || this.hidden) return;
-    // Media-element playback is considerably more dependable than an
-    // oscillator-only AudioContext on some iOS browsers and WebViews.
-    this.startMediaMusic();
+    // A native looping buffer avoids HTML media decoder gaps. If Web Audio
+    // is still locked (notably on iOS), start the media fallback inside the
+    // actual gesture, then preserve its playhead if the context resumes.
     try {
       if (!this.context) {
         const context = this.makeContext();
@@ -83,13 +85,56 @@ export class GameAudio {
         this.master = master;
       }
       const context = this.context;
-      if (context.state !== 'running') void context.resume().catch(() => {});
+      if (context.state === 'running' && this.startBufferMusic()) return;
+      if (context.state !== 'running') {
+        void context.resume().then(() => {
+          if (this.context === context && context.state === 'running') this.startBufferMusic();
+        }).catch(() => {});
+      }
+      // A suspended existing source keeps its playhead; resume, never restart it.
+      if (this.musicSource) return;
+    } catch { /* HTML media still works if Web Audio is unavailable. */ }
+    this.startMediaMusic();
+  }
+
+  private musicRate(): number {
+    return this.urgent ? 1.10 : this.scene === 'playing' ? 1.04 : 1;
+  }
+
+  private startBufferMusic(): boolean {
+    if (this.disposed || this.muted || this.hidden) return false;
+    const context = this.context, master = this.master;
+    if (!context || !master || context.state !== 'running' ||
+        typeof context.createBuffer !== 'function' || typeof context.createBufferSource !== 'function') return false;
+    if (this.musicSource) return true;
+    let source: AudioBufferSourceNode | null = null;
+    try {
+      const pcm = getMusicPcm();
+      const buffer = context.createBuffer(1, pcm.length, MUSIC_SAMPLE_RATE);
+      buffer.getChannelData(0).set(pcm);
+      source = context.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      source.loopStart = 0;
+      source.loopEnd = buffer.duration;
+      source.playbackRate.value = this.musicRate();
+      source.connect(master);
+      const mediaTime = this.media?.currentTime ?? 0;
+      const offset = Number.isFinite(mediaTime) ? Math.max(0, mediaTime) % buffer.duration : 0;
+      source.start(0, offset);
+      this.musicSource = source;
+      this.mediaAttempt++;
+      this.media?.pause();
+      this.stopMusic();
+      return true;
     } catch {
-      // HTMLAudioElement music is still available even without Web Audio.
+      source?.disconnect();
+      return false;
     }
   }
 
   private startMediaMusic(): void {
+    if (this.musicSource) return;
     if (typeof Audio === 'undefined' || typeof URL === 'undefined' ||
         typeof URL.createObjectURL !== 'function') {
       this.startSynthMusic(); // Node tests and browsers without media support
@@ -104,7 +149,7 @@ export class GameAudio {
         media.volume = 0.88;
         this.media = media;
       }
-      this.media.playbackRate = this.urgent ? 1.42 : this.scene === 'playing' ? 1.09 : 1;
+      this.media.playbackRate = this.musicRate();
       if (!this.media.paused) {
         this.stopMusic();
         return;
@@ -113,7 +158,7 @@ export class GameAudio {
       const started = this.media.play(); // synchronous invocation inside real gesture
       if (started && typeof started.then === 'function') {
         void started.then(() => {
-          if (this.disposed || this.muted || this.hidden) {
+          if (this.disposed || this.muted || this.hidden || this.musicSource) {
             this.media?.pause();
             return;
           }
@@ -185,16 +230,18 @@ export class GameAudio {
 
   setScene(scene: AudioScene, remaining: number): void {
     const urgent = scene === 'playing' && remaining > 0 && remaining <= 5;
-    if (scene !== this.scene || urgent !== this.urgent) {
-      this.step = 0;
-      // Drop previously queued notes on the next scheduling cycle.
-      this.nextNoteAt = 0;
-    }
+    const previousRate = this.musicRate();
     this.scene = scene;
     this.remaining = remaining;
     this.urgent = urgent;
-    if (this.media) this.media.playbackRate =
-      urgent ? 1.42 : scene === 'playing' ? 1.09 : 1;
+    const rate = this.musicRate();
+    // Phase transitions adjust tempo without resetting the score/playhead.
+    if (rate !== previousRate) {
+      if (this.media) this.media.playbackRate = rate;
+      if (this.musicSource && this.context) {
+        this.musicSource.playbackRate.setTargetAtTime(rate, this.context.currentTime, 0.18);
+      }
+    }
   }
 
   /** Short feedback, using HTML media when Web Audio cannot resume. */
@@ -361,6 +408,11 @@ export class GameAudio {
     if (this.disposed) return;
     this.disposed = true;
     this.mediaAttempt++;
+    if (this.musicSource) {
+      try { this.musicSource.stop(); } catch { /* Already stopped. */ }
+      this.musicSource.disconnect();
+      this.musicSource = null;
+    }
     this.media?.pause();
     this.media?.removeAttribute('src');
     this.media?.load();
