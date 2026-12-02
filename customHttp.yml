@@ -1,0 +1,14 @@
+# Revalidate mutable entry points; retain normal caching for hashed assets.
+customHeaders:
+  - pattern: '/'
+    headers:
+      - key: 'Cache-Control'
+        value: 'no-cache, max-age=0, must-revalidate, s-maxage=0'
+  - pattern: '/index.html'
+    headers:
+      - key: 'Cache-Control'
+        value: 'no-cache, max-age=0, must-revalidate, s-maxage=0'
+  - pattern: '/version.json'
+    headers:
+      - key: 'Cache-Control'
+        value: 'no-store, max-age=0, s-maxage=0'

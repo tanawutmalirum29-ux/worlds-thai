@@ -203,3 +203,147 @@ test('native buffer loops once, preserves playhead across scene, mute and visibi
   assert.equal(stats.stops, 1);
   assert.equal(stats.disconnects, 1);
 });
+
+test('media fallback is not replaced when the context resumes, and click cues never compete', async () => {
+  const {context,stats}=mockContext();
+  await context.suspend();
+  let created=0,plays=0,pauses=0,bufferCreates=0;
+  const listeners=new Map<string,()=>void>();
+  class FakeAudio {
+    paused=true; currentTime=13; loop=false; preload=''; volume=1; playbackRate=1;
+    constructor(_url:string){created++;}
+    addEventListener(name:string,cb:()=>void){listeners.set(name,cb);}
+    play(){plays++;this.paused=false;return Promise.resolve();}
+    pause(){pauses++;this.paused=true;}
+    removeAttribute(){}
+    load(){}
+  }
+  const before=Object.getOwnPropertyDescriptor(globalThis,'Audio');
+  Object.defineProperty(globalThis,'Audio',{configurable:true,writable:true,value:FakeAudio});
+  let resolveResume:()=>void=()=>{};
+  Object.assign(context,{
+    resume:()=>new Promise<void>(resolve=>{resolveResume=()=>{Object.assign(context,{state:'running'});resolve();};}),
+    createBuffer:()=>{bufferCreates++;throw Error('must retain playing media');},
+    createBufferSource:()=>{throw Error('must retain playing media');},
+  });
+  const audio=new GameAudio(false,()=>context);
+  try {
+    audio.unlock();
+    audio.unlock();
+    audio.cue('tap');
+    audio.countdown(5);
+    await Promise.resolve();
+    assert.equal(created,1);
+    assert.equal(plays,1);
+    assert.equal(pauses,0);
+    resolveResume();
+    await Promise.resolve();
+    audio.unlock();
+    audio.cue('tap');
+    assert.equal(bufferCreates,0);
+    assert.equal(plays,1);
+    assert.equal(stats.oscillators,2);
+    assert.equal(pauses,0);
+  } finally {
+    audio.dispose();
+    if(before)Object.defineProperty(globalThis,'Audio',before);
+    else Reflect.deleteProperty(globalThis,'Audio');
+  }
+});
+
+test('a native music interruption can hand off once without restarting on each button',async()=>{
+  const {context}=mockContext();
+  let starts=0,stops=0,mediaPlays=0;
+  const gain={value:1,setTargetAtTime:()=>{}};
+  const source={buffer:null,loop:false,loopStart:0,loopEnd:0,playbackRate:gain,
+    start:()=>{starts++;},stop:()=>{stops++;},connect:()=>{},disconnect:()=>{},onended:null};
+  Object.assign(context,{
+    createBuffer:(_c:number,n:number,r:number)=>({duration:n/r,getChannelData:()=>new Float32Array(n)}),
+    createBufferSource:()=>source,
+    resume:()=>new Promise<void>(()=>{}),
+  });
+  const before=Object.getOwnPropertyDescriptor(globalThis,'Audio');
+  class FakeAudio {
+    paused=true;currentTime=0;loop=false;preload='';volume=1;playbackRate=1;
+    constructor(_url:string){}
+    addEventListener(){}
+    play(){mediaPlays++;this.paused=false;return Promise.resolve();}
+    pause(){this.paused=true;}
+    removeAttribute(){}
+    load(){}
+  }
+  Object.defineProperty(globalThis,'Audio',{configurable:true,writable:true,value:FakeAudio});
+  const audio=new GameAudio(false,()=>context);
+  try{
+    audio.unlock();
+    assert.equal(starts,1);
+    Object.assign(context,{state:'interrupted',currentTime:20});
+    audio.unlock();audio.unlock();audio.cue('select');
+    await Promise.resolve();
+    assert.equal(mediaPlays,1);
+    assert.equal(stops,1);
+    Object.assign(context,{state:'running'});
+    audio.unlock();
+    assert.equal(starts,1);
+    assert.equal(mediaPlays,1);
+  }finally{
+    audio.dispose();
+    if(before)Object.defineProperty(globalThis,'Audio',before);
+    else Reflect.deleteProperty(globalThis,'Audio');
+  }
+});
+
+test('a pending media handoff cannot leave a recovered native loop muted',async()=>{
+  const {context}=mockContext();
+  let starts=0,stops=0,pauses=0,plays=0;
+  const gains:Array<{gain:{value:number};connect:()=>void;disconnect:()=>void}>=[];
+  const source={buffer:null,loop:false,loopStart:0,loopEnd:0,
+    playbackRate:{value:1,setTargetAtTime:()=>{}},onended:null,
+    start:()=>{starts++;},stop:()=>{stops++;},connect:()=>{},disconnect:()=>{}};
+  const listeners=new Map<string,()=>void>();
+  Object.assign(context,{
+    createGain:()=>{const node={gain:{value:1},connect:()=>{},disconnect:()=>{}};gains.push(node);return node;},
+    createBuffer:(_c:number,n:number,r:number)=>({duration:n/r,getChannelData:()=>new Float32Array(n)}),
+    createBufferSource:()=>source,
+    resume:()=>new Promise<void>(()=>{}),
+    addEventListener:(name:string,fn:()=>void)=>listeners.set(name,fn),
+    removeEventListener:(name:string)=>listeners.delete(name),
+  });
+  let finishPlay:()=>void=()=>{};
+  class PendingAudio{
+    paused=true;currentTime=0;loop=false;preload='';volume=1;playbackRate=1;
+    constructor(_url:string){}
+    addEventListener(){}
+    play(){plays++;this.paused=false;return new Promise<void>(resolve=>{finishPlay=resolve;});}
+    pause(){pauses++;this.paused=true;}
+    removeAttribute(){}
+    load(){}
+  }
+  const before=Object.getOwnPropertyDescriptor(globalThis,'Audio');
+  Object.defineProperty(globalThis,'Audio',{configurable:true,writable:true,value:PendingAudio});
+  const audio=new GameAudio(false,()=>context);
+  try{
+    audio.recover();
+    assert.equal(starts,0,'focus is not an initial gesture');
+    audio.unlock();
+    assert.equal(starts,1);
+    Object.assign(context,{state:'interrupted',currentTime:20});
+    audio.unlock();
+    assert.equal(plays,1);
+    assert.equal(gains[1].gain.value,0);
+    Object.assign(context,{state:'running'});
+    listeners.get('statechange')?.();
+    assert.equal(gains[1].gain.value,1,'native volume is restored');
+    assert.equal(pauses,1);
+    finishPlay();
+    await Promise.resolve();
+    assert.equal(stops,0,'late media success cannot stop recovered native source');
+    audio.unlock();
+    assert.equal(starts,1);
+    assert.equal(plays,1);
+  }finally{
+    audio.dispose();
+    if(before)Object.defineProperty(globalThis,'Audio',before);
+    else Reflect.deleteProperty(globalThis,'Audio');
+  }
+});
