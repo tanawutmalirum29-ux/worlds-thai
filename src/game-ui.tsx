@@ -1,4 +1,5 @@
 import { useState, type RefObject } from "react";
+import { GameTutorial, ModeIllustration } from "./game-tutorial.tsx";
 import type { GameMode } from "../amplify/functions/game/logic.ts";
 import {
   GAME_DICTIONARY_NOTE,
@@ -12,6 +13,11 @@ const MODE_SYMBOLS: Record<GameMode, string> = {
   letter: "ก",
   category: "▦",
   tail: "↗",
+  bingo: "▦",
+  forbidden: "ม̸",
+  detective: "?",
+  matching: "♡",
+  challenge: "7",
 };
 
 /** The same mode definitions are used for setup, help and the in-game rules. */
@@ -19,10 +25,12 @@ export function GameModePicker({
   mode = "letter",
   onChange,
   label = "เลือกโหมดเกม",
+  disabled = false,
 }: {
   mode?: GameMode;
   onChange: (mode: GameMode) => void;
   label?: string;
+  disabled?: boolean;
 }) {
   return (
     <div className="game-mode-picker" role="group" aria-label={label}>
@@ -32,6 +40,7 @@ export function GameModePicker({
           type="button"
           className={`game-mode-option${mode === value ? " active" : ""}`}
           aria-pressed={mode === value}
+          disabled={disabled}
           onClick={() => onChange(value)}
         >
           <span
@@ -57,6 +66,7 @@ export function ModePreview({ mode = "letter" }: { mode?: GameMode }) {
   const content = GAME_MODE_CONTENT[mode];
   return (
     <div className="mode-preview" aria-live="polite" aria-atomic="true">
+      <ModeIllustration mode={mode} />
       <p>{content.description}</p>
       <div className="mode-example">
         <span>ตัวอย่าง</span> {content.example}
@@ -162,37 +172,16 @@ export function GameHelp({
         <h2 id="help-title">เล่นคำไว ยังไงดี?</h2>
         <p id="help-intro" className="help-intro">
           เล่นกับเพื่อน 2–8 คน คนหนึ่งสร้างห้อง ที่เหลือเลือกเข้าห้องเดียวกัน
-          แล้วให้เจ้าของห้องกดเริ่ม
+          ดูตัวอย่างวิธีเล่นแล้วกดพร้อมทุกคน จากนั้นเจ้าของห้องจึงเริ่มได้
         </p>
         <GameModePicker mode={mode} onChange={setMode} label="ดูวิธีเล่นแต่ละโหมด" />
-        <div className="help-example">
-          <strong>{content.label}</strong>
-          <p>{content.description}</p>
-          <span>{content.example}</span>
-        </div>
-        <ol className="help-steps">
-          {content.instructions.map((step) => (
-            <li key={step}>{step}</li>
-          ))}
-        </ol>
-        <div
-          className="help-scoring"
-          aria-label={mode === "tail" ? "การตัดสินผล" : "การคิดคะแนน"}
-        >
-          {content.scoring.map((row) => (
-            <div className="help-score-row" key={row.label}>
-              <span>{row.label}</span>
-              <strong>{row.value}</strong>
-            </div>
-          ))}
-        </div>
-        {mode !== "tail" ? <p className="rules-note">{RARITY_NOTE}</p> : null}
+        <GameTutorial mode={mode} />
         <p className="help-note">{GAME_DICTIONARY_NOTE}</p>
         <p className="help-start-note">
           จบเกมแล้วอยากเล่นต่อ? เมื่อทุกคนกด “เล่นอีกครั้ง” จะกลับห้องเดิมพร้อมการตั้งค่าเดิม
         </p>
         <button type="button" className="primary-btn" onClick={onClose}>
-          พร้อมแล้ว ไปเล่นกัน <span aria-hidden="true">→</span>
+          เข้าใจแล้ว กลับไปที่ห้อง
         </button>
       </section>
     </div>
@@ -210,7 +199,7 @@ export function RulesCard({
   return (
     <section className="rules-card" aria-labelledby="rules-title">
       <h3 id="rules-title">
-        {mode === "tail" ? "ต่อคำให้ถูก อยู่ให้ถึงท้าย" : "คำที่ใช่ ได้กี่คะแนน?"}
+        {mode === "tail" ? "ต่อคำให้ถูก อยู่ให้ถึงท้าย" : `คะแนนโหมด${content.label}`}
       </h3>
       {content.scoring.map((row) => (
         <div className="rules-score-row" key={row.label}>
@@ -221,7 +210,7 @@ export function RulesCard({
       <p className="rules-note">
         {mode === "tail"
           ? "ใช้พยัญชนะต้นของพยางค์ท้ายต่อคำ ไม่ใช่ตัวอักษรตัวสุดท้าย"
-          : RARITY_NOTE}
+          : mode === "letter" || mode === "category" ? RARITY_NOTE : "คะแนนสรุปพร้อมกันเมื่อจบรอบ ดูวิธีเล่นซ้ำได้ทุกเมื่อ"}
       </p>
       <button
         type="button"
@@ -286,6 +275,7 @@ export function Scoreboard({
   phase,
   isTail,
   tail,
+  readyPlayers = [],
 }: {
   players: ScoreboardPlayer[];
   me: string;
@@ -293,6 +283,7 @@ export function Scoreboard({
   phase: "lobby" | "playing" | "review" | "final";
   isTail: boolean;
   tail?: ScoreboardTail;
+  readyPlayers?: readonly string[];
 }) {
   const inLobby = phase === "lobby";
   return (
@@ -307,7 +298,7 @@ export function Scoreboard({
           </h3>
           <p>
             {inLobby
-              ? `${players.length} / 8 คน · เริ่มได้เมื่อมี 2 คน`
+              ? `${readyPlayers.length} / ${players.length} คนพร้อม · เล่นได้ 2–8 คน`
               : isTail
                 ? "คนสุดท้ายที่ยังอยู่เป็นผู้ชนะ"
                 : "คะแนนรวมทุกคนในห้อง"}
@@ -321,9 +312,7 @@ export function Scoreboard({
             ? eliminated?.place || 1
         : scoreRank(players, player.score);
           const detail = inLobby
-            ? player.id === ownerId
-              ? "เจ้าของห้อง"
-              : "พร้อมร่วมสนุก"
+            ? `${player.id === ownerId ? "เจ้าของห้อง · " : ""}${readyPlayers.includes(player.id) ? "เข้าใจแล้ว พร้อมเล่น" : "กำลังดูวิธีเล่น"}`
             : isTail
               ? eliminated
                 ? { timeout: "หมดเวลา", repeat: "ส่งคำซ้ำ", left: "ออกจากเกม" }[
@@ -349,8 +338,8 @@ export function Scoreboard({
                 <span>{detail}</span>
               </div>
               {inLobby ? (
-                <span className="ready-state" aria-label="อยู่ในห้อง">
-                  ●
+                <span className={`ready-state${readyPlayers.includes(player.id) ? " is-ready" : ""}`} aria-label={readyPlayers.includes(player.id) ? "พร้อมเล่น" : "ยังไม่พร้อม"}>
+                  {readyPlayers.includes(player.id) ? "✓" : "…"}
                 </span>
               ) : (
                 <strong>

@@ -1,3 +1,4 @@
+import { readyAll } from './helpers/game-ready.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -58,6 +59,7 @@ test('category mode rejects wrong letters, wrong categories and invented words',
 });
 test('score, stats, rarity and final round history track each distinct letter separately',()=>{
   const m=room(3);
+  readyAll(m,now+1000);
   applyAction(m,'start','host',now+1000);
   m.topicCategory='animal';m.letter='';m.categories=['ส','ช','ม'];
   assert.equal(snapshot(m).topicCategory,'animal');
@@ -90,6 +92,7 @@ test('score, stats, rarity and final round history track each distinct letter se
 });
 test('category mode dessert suggestions use the assigned letter, not an empty round letter',()=>{
   const m=room(3);
+  readyAll(m,now+1000);
   applyAction(m,'start','host',now+1000);
   m.topicCategory='dessert';m.letter='';m.categories=['ข','ค','ส'];
   applyAction(m,'draft','host',now+2000,'',{ข:'ขนมข้าวดาว',ค:'ขนมครก',ส:'ขนมส้มดาว'});
@@ -103,6 +106,7 @@ test('category mode dessert suggestions use the assigned letter, not an empty ro
 test('guest sees the room mode and can rematch with same settings',()=>{
   const m=room(8);
   assert.equal(publicRoom(m,now)?.settings.mode,'category');
+  readyAll(m,now+1000);
   applyAction(m,'start','host',now+1000);
   m.phase='final';m.deadline=0;
   applyAction(m,'rematch','host',now+2000);
@@ -110,6 +114,7 @@ test('guest sees the room mode and can rematch with same settings',()=>{
   assert.equal(m.phase,'lobby');
   assert.equal(m.settings.mode,'category');
   assert.equal(m.topicCategory,undefined);
+  readyAll(m,now+2200);
   applyAction(m,'start','host',now+2200);
   assert.ok(m.topicCategory);
   assert.equal(m.categories.length,8);

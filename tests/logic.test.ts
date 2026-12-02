@@ -1,3 +1,4 @@
+import { readyAll } from './helpers/game-ready.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { newMatch,applyAction,advance,chooseRound,scoreRound,snapshot,publicRoom,initialConsonant,wordInitialForCategory,canonicalAnswer,validAnswer,
@@ -30,6 +31,7 @@ test('only owner configures and starts; 2 players required',()=>{
   assert.throws(()=>applyAction(m,'settings','guest',start+1000,'',undefined,{rounds:9,categories:3,seconds:20}),/เจ้าของห้อง/);
   assert.throws(()=>applyAction(m,'start','guest',start+1000),/เจ้าของห้อง/);
   applyAction(m,'settings','host',start+1000,'',undefined,{rounds:2,categories:8,seconds:30});
+  readyAll(m,start+2000);
   applyAction(m,'start','host',start+2000);
   assert.equal(m.phase,'playing');
   assert.equal(m.settings.categories,8);
@@ -64,6 +66,7 @@ test('all allowed category counts pick distinct supported groups',()=>{
 });
 test('finish configurable rounds, score once and require owner to reset',()=>{
   const m=setup({rounds:2,categories:3,seconds:20});
+  readyAll(m,start+1000);
   applyAction(m,'start','host',start+1000);
   for(let n=1;n<=2;n++){
     const deadline=m.deadline;
@@ -85,6 +88,7 @@ test('finish configurable rounds, score once and require owner to reset',()=>{
 });
 test('late submissions blocked; invalid words do not score',()=>{
   const m=setup();
+  readyAll(m,start+1000);
   applyAction(m,'start','host',start+1000);
   m.letter='ส';m.categories=['animal','sport','food'];
   applyAction(m,'submit','host',start+2000,'',{animal:'เสือ',sport:'สนุกเกอร์',food:'ส้มตำ'});
@@ -192,6 +196,7 @@ test('new fairness gate requires at least 5 categories with 2 distinct accepted 
 
 test('automatic drafts replace prior text and score when timer expires without submit',()=>{
   const m=setup({rounds:1,categories:3,seconds:40});
+  readyAll(m,start+1000);
   applyAction(m,'start','host',start+1000);
   m.letter='พ';m.categories=['verb','fruit','tool'];
   applyAction(m,'draft','host',start+2000,'',{verb:'พนมมือ',fruit:'พลับ',tool:''});
@@ -435,6 +440,7 @@ test('weak mobile links keep a player slot across a short outage',()=>{
 
 test('server queries may transition only an expired play/review deadline',()=>{
   const m=setup({rounds:2,categories:3,seconds:20});
+  readyAll(m,start+1000);
   applyAction(m,'start','host',start+1000);
   assert.equal(timedTransitionDue(m,m.deadline-1),false);
   const playDeadline=m.deadline;

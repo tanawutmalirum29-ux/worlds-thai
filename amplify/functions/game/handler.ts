@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, ScanCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
-import { advance, applyAction, newMatch, snapshot, publicRoom, timedTransitionDue, type Match } from './logic';
+import { advance, applyAction, newMatch, snapshot, publicRoom, timedTransitionDue, gameMode, type Match } from './logic';
+import {isPartyMode} from './party-types';
 import {handleAdminSession} from './admin-sessions';
 import { resolveOperation } from './request';
 import { roundWordDeltas } from './stats';
@@ -107,6 +108,7 @@ async function loadRaritySnapshot(letter:string,category:string,now:number):Prom
 }
 async function assignRaritySnapshot(before:Match|null,state:Match,now:number):Promise<void>{
   if(state.phase!=='playing')return;
+  if(isPartyMode(gameMode(state.settings))||gameMode(state.settings)==='tail')return;
   if(before?.phase==='playing' && before.round===state.round)return;
   state.rarityBonuses={};
   // Failed analytics must NEVER stop a round or award unverified bonuses.
@@ -335,9 +337,10 @@ export const handler=async(event:any)=>{
     args,userFromEvent(event),db,process.env.ADMIN_SESSIONS_TABLE||''
   );
   if (operation==='getGame') {
+    const viewerId=userFromEvent(event);
     const roomId=args.roomId;
     return typeof roomId==='string' && ROOM_ID.test(roomId)
-      ? snapshotOrNull(await readAndAdvanceGame(roomId)) : null;
+      ? snapshotOrNull(await readAndAdvanceGame(roomId),viewerId) : null;
   }
   if (operation==='listRooms') return availableRooms(Date.now());
   if (operation==='getWordStats') {
@@ -356,7 +359,7 @@ export const handler=async(event:any)=>{
       applyAction(state,'create',userId,now,args.name||'',undefined,parseJson(args.settings));
       try {
         await commit(id,null,state);
-        return {roomId:id,snapshot:{...snapshot(state),you:userId,serverNow:Date.now()}};
+        return {roomId:id,snapshot:{...snapshot(state,userId),you:userId,serverNow:Date.now()}};
       }catch(error:any) {
         if(!isRetryableConflict(error))throw error;
       }
@@ -374,7 +377,7 @@ export const handler=async(event:any)=>{
     try{
       await commit(roomId,before,state);
       await persistDessertSuggestions(before,state);
-      return {roomId,snapshot:{...snapshot(state),you:userId,serverNow:Date.now()}};
+      return {roomId,snapshot:{...snapshot(state,userId),you:userId,serverNow:Date.now()}};
     }catch(error:any){
       if(!isRetryableConflict(error))throw error;
       await sleep((attempt+1)*20);
@@ -382,4 +385,4 @@ export const handler=async(event:any)=>{
   }
   throw new Error('มีผู้เล่นดำเนินการพร้อมกัน กรุณาลองใหม่');
 };
-function snapshotOrNull(value:Match|null){return value?{...snapshot(value),serverNow:Date.now()}:null;}
+function snapshotOrNull(value:Match|null,viewerId:string){return value?{...snapshot(value,viewerId),you:viewerId,serverNow:Date.now()}:null;}

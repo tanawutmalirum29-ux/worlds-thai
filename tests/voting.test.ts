@@ -1,3 +1,4 @@
+import { readyAll } from './helpers/game-ready.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {applyAction,advance,newMatch,snapshot,RUSH_ANIMATION_MS} from '../amplify/functions/game/logic.ts';
@@ -12,6 +13,7 @@ test('same Cognito identity across tabs is exactly one player and one vote',()=>
   const m=room();
   applyAction(m,'join','same-cognito-id',now+100,'duplicate tab');
   assert.equal(m.players.length,2);
+  readyAll(m,now+1000);
   applyAction(m,'start','same-cognito-id',now+1000);
   applyAction(m,'skip','same-cognito-id',now+1200);
   applyAction(m,'skip','same-cognito-id',now+1300);
@@ -23,6 +25,7 @@ test('same Cognito identity across tabs is exactly one player and one vote',()=>
 });
 test('unanimous skip accelerates visible time then preserves five real seconds',()=>{
   const m=room();
+  readyAll(m,now+1000);
   applyAction(m,'start','same-cognito-id',now+1000);
   applyAction(m,'skip','same-cognito-id',now+2000);
   assert.equal(m.deadline,now+41000);
@@ -42,6 +45,7 @@ test('unanimous skip accelerates visible time then preserves five real seconds',
 });
 test('a skip with just six seconds remaining never extends the timer',()=>{
   const m=room();
+  readyAll(m,now+1000);
   applyAction(m,'start','same-cognito-id',now+1000);
   const before=m.deadline;
   applyAction(m,'skip','same-cognito-id',before-6000);
@@ -52,6 +56,7 @@ test('a skip with just six seconds remaining never extends the timer',()=>{
 });
 test('absent or timed-out voters are pruned and quorum follows active participants',()=>{
   const m=room();
+  readyAll(m,now+1000);
   applyAction(m,'start','same-cognito-id',now+1000);
   applyAction(m,'skip','same-cognito-id',now+3000);
   applyAction(m,'leave','guest-2',now+4000);
@@ -60,6 +65,7 @@ test('absent or timed-out voters are pruned and quorum follows active participan
 });
 test('rematch is unanimous, preserves room and last settings, and resets scores',()=>{
   const m=room();
+  readyAll(m,now+1000);
   applyAction(m,'start','same-cognito-id',now+1000);
   m.players[0].score=13;m.players[1].score=7;
   m.phase='final';m.deadline=0;
@@ -80,11 +86,13 @@ test('rematch is unanimous, preserves room and last settings, and resets scores'
 });
 test('new match clears all previous vote state',()=>{
   const m=room();
+  readyAll(m,now+1000);
   applyAction(m,'start','same-cognito-id',now+1000);
   m.phase='final';
   applyAction(m,'rematch','same-cognito-id',now+3000);
   applyAction(m,'rematch','guest-2',now+3001);
   applyAction(m,'settings','same-cognito-id',now+3100,'',undefined,{rounds:1,categories:3,seconds:120});
+  readyAll(m,now+3200);
   applyAction(m,'start','same-cognito-id',now+3200);
   assert.equal(m.settings.seconds,120);
   assert.deepEqual(snapshot(m).skipVotes,[]);
@@ -95,6 +103,7 @@ test('votes outside their phases or by nonmembers cannot mutate state',()=>{
   const m=room();
   assert.throws(()=>applyAction(m,'skip','same-cognito-id',now+1000),/ข้ามเวลา/);
   assert.throws(()=>applyAction(m,'rematch','same-cognito-id',now+1000),/จบเกม/);
+  readyAll(m,now+1100);
   applyAction(m,'start','same-cognito-id',now+1100);
   assert.throws(()=>applyAction(m,'skip','impostor',now+1200),/NOT_JOINED/);
   assert.throws(()=>applyAction(m,'rematch','guest-2',now+1300),/จบเกม/);

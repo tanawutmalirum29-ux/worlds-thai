@@ -1,3 +1,4 @@
+import { readyAll } from './helpers/game-ready.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -16,6 +17,7 @@ function match(count=3) {
     {mode:'tail',rounds:3,categories:5,seconds:20});
   for(let index=1;index<count;index++)
     applyAction(m,'join','guest'+index,NOW,'Guest '+index);
+  readyAll(m,NOW+1000);
   applyAction(m,'start','host',NOW+1000);
   return m;
 }
@@ -137,6 +139,7 @@ test('replay preserves seats and settings but clears all used answers and elimin
   assert.equal(m.phase,'lobby');
   assert.equal(m.tail,undefined);
   assert.equal(m.settings.mode,'tail');
+  readyAll(m,NOW+30000);
   applyAction(m,'start','host',NOW+30000);
   assert.equal(m.phase,'playing');
   assert.deepEqual(snapshot(m).tail?.usedWords,[]);

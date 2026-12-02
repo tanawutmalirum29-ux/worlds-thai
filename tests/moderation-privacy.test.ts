@@ -1,3 +1,4 @@
+import { readyAll } from './helpers/game-ready.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {isInappropriateLanguage,isBlockedStandaloneAnswer,nicknameValidationMessage} from '../amplify/functions/game/moderation.ts';
@@ -8,6 +9,7 @@ const room=()=>{
   const match=newMatch('room-aaaaaaaaaabbbbbbbbbb',now);
   applyAction(match,'create','host',now,'Host');
   applyAction(match,'join','guest',now,'Guest');
+  readyAll(match,now+1000);
   applyAction(match,'start','host',now+1000);
   match.letter='อ';match.categories=['body','animal'];
   return match;

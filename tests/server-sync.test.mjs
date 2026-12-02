@@ -11,5 +11,7 @@ test('a game read advances only expired server-owned phases and commits atomical
   assert.match(handler,/await assignRaritySnapshot\(before,state,now\)/);
   assert.match(handler,/await commit\(roomId,before,state\)/);
   assert.match(handler,/if\(!isRetryableConflict\(error\)\)throw error/);
-  assert.match(handler,/snapshotOrNull\(await readAndAdvanceGame\(roomId\)\)/);
+  assert.match(handler,/snapshotOrNull\(await readAndAdvanceGame\(roomId\),viewerId\)/);
+  assert.match(handler,/const viewerId=userFromEvent\(event\)/);
+  assert.match(handler,/snapshot\(value,viewerId\)/);
 });

@@ -1,3 +1,4 @@
+import { readyAll } from './helpers/game-ready.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -100,6 +101,7 @@ test('rarity only awards verified unique answers; total bonus capped at 3',()=>{
   const game=newMatch('room-1234567890abcdef1234',now);
   applyAction(game,'create','one',now,'one');
   applyAction(game,'join','two',now,'two');
+  readyAll(game,now+1000);
   applyAction(game,'start','one',now+1000);
   game.letter='ส';game.categories=['animal','food','sport'];
   game.rarityBonuses={animal:{'เสือ':2},food:{'ส้มตำ':2},sport:{'สนุกเกอร์':2}};
@@ -117,6 +119,7 @@ test('round observation is produced once at settle and never on drafts or repeat
   const game=newMatch('room-abcdefabcdefabcdefab',now);
   applyAction(game,'create','one',now,'one');
   applyAction(game,'join','two',now,'two');
+  readyAll(game,now+1000);
   applyAction(game,'start','one',now+1000);
   game.letter='ข';game.categories=['dessert'];
   applyAction(game,'draft','one',now+2000,'',{dessert:'ไข่หงส์'});

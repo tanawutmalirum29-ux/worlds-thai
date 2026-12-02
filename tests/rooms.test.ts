@@ -27,7 +27,8 @@ test('statistics query resolves explicitly and by request',async()=>{
 
 test('game UI autosaves drafts and has no submit control',()=>{
   const source=readFileSync(new URL('../src/main.tsx',import.meta.url),'utf8');
-  assert.match(source,/call\('draft',roomId/);
+  assert.match(source,/call\(state\.party\?'party-draft':'draft',roomId/);
+  assert.match(source,/__round:String\(round\)/);
   assert.match(source,/onChange=\{e=>updateWord\(id,e\.target\.value\)\}/);
   assert.match(source,/onBlur=\{\(\)=>void flushDraft\(\)\}/);
   assert.match(source,/draftInFlightRef\.current/);
@@ -52,13 +53,14 @@ test('prefix guidance stays with its answer category and does not expose invente
   assert.doesNotMatch(answerRows,/ตัวอย่างสมมติ|ขนมจรวดสายรุ้ง|ต้นประกายเมฆ/);
 });
 
-test('optional prefix guidance covers all seven special categories',()=>{
-  const source=readFileSync(new URL('../src/main.tsx',import.meta.url),'utf8');
+test('optional prefix guidance covers all seven special categories',async()=>{
+  const {CATEGORY_PREFIX_HINTS}=await import('../src/category-hints.ts');
   for(const [category,prefix] of [
     ['dessert','ขนม'],['tree','ต้น'],['flower','ดอก'],['bird','นก'],
     ['insect','แมลง'],['fish','ปลา'],['vegetable','ผัก']
   ]){
-    assert.ok(source.includes(category+":{prefix:'"+prefix+"'"),category+' prefix guidance');
+    assert.equal(CATEGORY_PREFIX_HINTS[category]?.prefix,prefix,category+' prefix guidance');
+    assert.ok(CATEGORY_PREFIX_HINTS[category]?.generic,category+' generic-name reminder');
   }
 });
 

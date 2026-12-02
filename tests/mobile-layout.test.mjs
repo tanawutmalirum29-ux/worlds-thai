@@ -119,10 +119,11 @@ test('final rematch vote floats at exactly the skip-time location and keeps live
 });
 
 test('every new round scrolls the first answer into view below the mobile sticky banner',()=>{
-  assert.match(source,/const firstAnswerRef = useRef<HTMLLabelElement\|null>\(null\)/);
+  assert.match(source,/const firstAnswerRef = useRef<HTMLElement\|null>\(null\)/);
   assert.match(source,/const lastScrolledRoundRef = useRef\(''\)/);
   assert.match(source,/const key=game\.roomId\+':'\+game\.round/);
-  assert.match(source,/ref=\{index===0\?firstAnswerRef:undefined\}/);
+  assert.match(source,/ref=\{index===0\?element=>\{firstAnswerRef\.current=element;\}:undefined\}/);
+  assert.match(source,/firstInputRef=\{firstAnswerRef\}/);
   assert.match(source,/target\.scrollIntoView\(\{/);
   assert.match(source,/block:'start',inline:'nearest'/);
   assert.match(source,/window\.requestAnimationFrame\(\(\)=>\{/);
@@ -165,7 +166,8 @@ test('room owner setting choices autosave immediately, without a separate save b
   assert.match(source,/const next=await call\(action,game.roomId,undefined,undefined,draftSettingsRef.current\)/);
   assert.doesNotMatch(source,/ownerAction\('settings'\)/);
   assert.doesNotMatch(source,/>บันทึกการตั้งค่า<\/button>/);
-  assert.match(source,/บันทึกการตั้งค่าอัตโนมัติ/);
+  assert.match(source,/settings-auto-save-\$\{roomSettingsStatus\}[^\n]+role="status" aria-live="polite"/);
+  assert.match(source,/เปลี่ยนกติกาแล้ว ทุกคนต้องกดพร้อมใหม่/);
   assert.ok(parseFloat(declaration('.settings-auto-save', 'min-height')) >= 24);
 });
 

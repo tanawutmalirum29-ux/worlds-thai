@@ -1,323 +1,368 @@
 /**
- * Real-browser UX regression checks with an isolated multiplayer API fixture.
- * This verifies the React UI, not AWS connectivity or server authorization.
- * Run: node tests/ui-browser-smoke.mjs
- * Requires project dependencies, Playwright and its Chromium browser.
- * Optional: KHAMWAI_CHROMIUM=/path/to/chrome, KHAMWAI_QA_OUTPUT=/path/to/output.
+ * Actual browser interactions against the real local game reducer.
+ * Run: node --experimental-strip-types tests/ui-browser-smoke.mjs
+ * Requires Playwright + Chromium. Optional KHAMWAI_CHROMIUM and KHAMWAI_QA_OUTPUT.
+ * AWS transport is mocked; AWS infrastructure, IAM and real devices are not tested.
  */
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createServer } from 'vite';
+import { GameFixture, createBrowserHarness, assertNoOverflow, waitUntil } from './browser-game-fixture.mjs';
+import { validRoundAnswer, tailWordStatus } from '../amplify/functions/game/logic.ts';
+import { WORD_BANK } from '../amplify/functions/game/dictionary.ts';
+import { TAIL_EXTRA_WORDS } from '../amplify/functions/game/tail-extra-words.ts';
+import { partyWordPool, checkPartyAnswer } from '../amplify/functions/game/party-modes.ts';
+import { GAME_MODE_CONTENT, GAME_MODES } from '../src/game-content.ts';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
-const require = createRequire(import.meta.url);
-let chromium;
-try { ({ chromium } = require('playwright')); }
-catch {
-  if (!process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES) {
-    throw new Error('Install Playwright and Chromium before running this optional browser suite.');
-  }
-  ({ chromium } = require(path.join(process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES, 'playwright')));
-}
-const output = path.resolve(process.env.KHAMWAI_QA_OUTPUT || path.join(tmpdir(), 'khamwai-ui-qa'));
-await mkdir(output, { recursive: true });
-const server = await createServer({ root, server: { host: '127.0.0.1', port: 0 } });
-await server.listen();
-const origin = server.resolvedUrls.local[0];
+const viewports = [{ width: 320, height: 740 }, { width: 390, height: 844 }, { width: 1440, height: 1000 }]
+  .filter(viewport => !process.env.KHAMWAI_QA_WIDTHS || process.env.KHAMWAI_QA_WIDTHS.split(',').includes(String(viewport.width)));
+const modeOrder = ['letter', 'category', 'bingo', 'forbidden', 'detective', 'matching', 'challenge', 'tail']
+  .filter(mode => !process.env.KHAMWAI_QA_MODES || process.env.KHAMWAI_QA_MODES.split(',').includes(mode));
+assert.ok(viewports.length && modeOrder.length, 'Optional QA filters must match a supported viewport and mode');
 const reports = [];
-let browser;
+const harness = await createBrowserHarness();
 
-// This function is serialized into each isolated browser context by Playwright.
-function installFixture() {
-  localStorage.clear();
-  localStorage.setItem('khamwai-audio-muted-v1', 'true');
-  const player = { id: 'you', name: 'วุฒิ', score: 0 };
-  const peer = { id: 'friend', name: 'เพื่อนร่วมเกม', score: 0 };
-  const settings = { mode: 'letter', rounds: 3, categories: 5, seconds: 40 };
-  const roomId = 'room-01234567890123456789';
-  const room = { roomId, hostName: peer.name, playerCount: 2, createdAt: Date.now(), settings };
-  let state = null;
-  const calls = [];
-  const snapshot = () => ({ ...structuredClone(state), serverNow: Date.now() });
-  const base = (ownerId, nickname, nextSettings) => ({
-    roomId, phase: 'lobby', round: 0, letter: '', categories: [], deadline: 0,
-    countdown: 0, players: [{ ...player, name: nickname }, peer], submitted: [], history: [],
-    revision: 1, ownerId, settings: nextSettings, you: player.id, skipVotes: [], rematchVotes: []
-  });
-  const start = () => {
-    state.phase = 'playing'; state.round = 1; state.letter = 'ก';
-    state.deadline = Date.now() + 120000;
-    state.settings.seconds = 120;
-    if (state.settings.mode === 'tail') {
-      state.categories = [];
-      state.tail = { order: state.players, currentId: player.id, usedWords: [], eliminated: {}, moves: [], lastWord: '' };
-    } else if (state.settings.mode === 'category') {
-      state.topicCategory = 'animal'; state.categories = ['ก', 'ช', 'ม', 'ส', 'ห', 'ค', 'น', 'ป'].slice(0, state.settings.categories);
-    } else {
-      state.topicCategory = undefined;
-      state.categories = ['animal', 'food', 'fruit', 'job', 'tree'];
-    }
-  };
-  globalThis.__uiFixture = {
-    calls,
-    state: () => snapshot(),
-    changeSettings(next) {
-      state.settings = { ...state.settings, ...next }; state.revision += 1;
-      window.dispatchEvent(new Event('online'));
-    },
-    transferOwnership(id) {
-      state.ownerId = id; state.revision += 1;
-      window.dispatchEvent(new Event('online'));
-    },
-    fillRoom() {
-      state.players = [state.players[0], peer, ...Array.from({ length: 6 }, (_, index) => ({
-        id: 'peer-'+index, name: 'นักคิดคำศัพท์คนที่'+(index+3), score: 0
-      }))];
-      state.revision += 1;
-      window.dispatchEvent(new Event('online'));
-    },
-    stressTail() {
-      state.tail.lastWord = 'การพัฒนาระบบคอมพิวเตอร์';
-      state.revision += 1;
-      window.dispatchEvent(new Event('online'));
-    },
-    tieFinal() {
-      state.phase = 'final';
-      state.players = [{ ...state.players[0], score: 4 }, { ...state.players[1], score: 4 },
-        { id: 'third', name: 'เพื่อนคนที่สาม', score: 2 }];
-      state.revision += 1;
-      window.dispatchEvent(new Event('online'));
-    },
-    setPhase(phase) {
-      state.phase = phase;
-      state.revision += 1;
-      state.deadline = Date.now() + 60000;
-      if (phase === 'review' || phase === 'final') {
-        const round = {
-          round: 1, letter: 'ก', categories: ['animal', 'food'],
-          entries: [
-            { id: 'you', name: 'วุฒิ', answers: { animal: 'กบ', food: 'ก๋วยเตี๋ยว' }, points: 4, perCategory: { animal: 2, food: 2 } },
-            { id: 'friend', name: peer.name, answers: { animal: 'กระต่าย', food: '' }, points: 2, perCategory: { animal: 2, food: 0 } }
-          ]
-        };
-        state.history = [round]; state.players[0].score = 4; state.players[1].score = 2;
-      }
-      window.dispatchEvent(new Event('online'));
-    }
-  };
-  globalThis.__uiApi = {
-    queries: {
-      listRooms: async () => ({ data: [room] }),
-      getGame: async () => ({ data: snapshot() })
-    },
-    mutations: {
-      gameAction: async (request) => {
-        calls.push(structuredClone(request));
-        if (request.action === 'create' || request.action === 'join') {
-          state = base(request.action === 'create' ? player.id : peer.id, request.name || player.name,
-            request.settings ? JSON.parse(request.settings) : settings);
-        } else if (request.action === 'settings') {
-          state.settings = JSON.parse(request.settings);
-        } else if (request.action === 'start') {
-          if (request.settings) state.settings = JSON.parse(request.settings);
-          start();
-        } else if (request.action === 'skip') {
-          state.skipVotes = [player.id];
-        } else if (request.action === 'rematch') {
-          state.rematchVotes = [player.id];
-        } else if (request.action === 'tail-submit') {
-          const { word } = JSON.parse(request.answers);
-          state.tail.usedWords.push(word); state.tail.lastWord = word;
-          state.tail.moves.push({ playerId: player.id, name: player.name, turn: 1, letter: 'ก', word, nextLetter: 'ก' });
-          state.tail.currentId = peer.id; state.letter = 'ก'; state.round += 1;
-        }
-        if (state) state.revision += 1;
-        return { data: { roomId, snapshot: snapshot() } };
-      }
-    }
-  };
+async function chooseMode(page, mode) {
+  const picker = page.getByRole('group', { name: 'เลือกโหมดเกม', exact: true });
+  await picker.getByRole('button', { name: new RegExp(GAME_MODE_CONTENT[mode].label) }).click();
+  assert.equal(await picker.locator('[aria-pressed="true"]').count(), 1, 'Only one selected game mode');
 }
-
-async function preparePage(viewport) {
-  const context = await browser.newContext({ viewport, reducedMotion: 'reduce' });
-  await context.addInitScript(installFixture);
-  await context.route('**/amplify_outputs.json', route => route.fulfill({ json: {} }));
-  await context.route('**/version.json*', route => route.fulfill({ status: 404, body: '' }));
-  await context.route(url => /\/node_modules\/\.vite\/deps\/aws-amplify\.js$/.test(url.pathname),
-    route => route.fulfill({ contentType: 'application/javascript', body: 'export const Amplify={configure(){}};' }));
-  await context.route(url => /\/node_modules\/\.vite\/deps\/aws-amplify_data\.js$/.test(url.pathname),
-    route => route.fulfill({ contentType: 'application/javascript', body: 'export const generateClient=()=>globalThis.__uiApi;' }));
-  // Keep the suite independent of external font/metadata services.
-  await context.route('https://fonts.googleapis.com/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
-  await context.route('https://fonts.gstatic.com/**', route => route.abort());
-  const page = await context.newPage();
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  await page.goto(origin, { waitUntil: 'networkidle' });
-  await page.locator('#nickname').waitFor();
-  return { context, page, errors };
+async function setting(page, label, number) {
+  await page.getByRole('button', { name: new RegExp(`^เลือก${label} `) }).click();
+  await page.getByRole('dialog').getByRole('button', { name: new RegExp(`^${number} `) }).click();
 }
-async function noOverflow(page, label) {
-  const width = await page.evaluate(() => ({ viewport: innerWidth, content: document.documentElement.scrollWidth }));
-  assert.ok(width.content <= width.viewport + 1, `${label}: page overflows ${width.content - width.viewport}px`);
+async function settingsOpen(page, open = true) {
+  const details = page.locator('.lobby-room-settings');
+  const isOpen = await details.evaluate(element => element.open);
+  if (isOpen !== open) await details.locator('summary').click();
 }
-async function screenshot(page, name) {
-  await noOverflow(page, name);
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({ path: path.join(output, `${name}.png`), fullPage: true });
-}
-async function waitAssert(page, callback, message) {
-  await page.waitForFunction(callback, undefined, { timeout: 10000 });
-  assert.ok(await page.evaluate(callback), message);
-}
-async function openHelp(page) {
-  await page.getByRole('button', { name: /วิธีเล่น/ }).first().click();
-  const dialog = page.locator('.help-modal[role="dialog"]');
+async function helpAllModes(page, prefix) {
+  await page.getByRole('button', { name: 'วิธีเล่น', exact: false }).first().click();
+  const dialog = page.locator('.help-modal');
   await dialog.waitFor();
-  await waitAssert(page, () => Boolean(document.querySelector('[role="dialog"]')?.contains(document.activeElement)), 'Help receives focus');
-  const buttons = dialog.locator('button:visible');
-  const last = buttons.last();
-  await last.focus();
+  assert.equal(await dialog.evaluate(element => element.contains(document.activeElement)), true);
+  const picker = dialog.getByRole('group', { name: 'ดูวิธีเล่นแต่ละโหมด', exact: true });
+  assert.equal(await picker.getByRole('button').count(), 8);
+  for (const mode of GAME_MODES) {
+    await picker.getByRole('button', { name: new RegExp(GAME_MODE_CONTENT[mode].label) }).click();
+    const guide = dialog.locator(`.game-tutorial[data-mode="${mode}"]`);
+    await guide.waitFor();
+    assert.equal(await guide.locator('.tutorial-steps > li').count(), 3, `${mode} has three clear tutorial steps`);
+    assert.equal(await guide.locator('.mode-illustration[role="img"]').count(), 1);
+    const geometry = await dialog.evaluate(element => ({ content: element.scrollWidth, viewport: element.clientWidth }));
+    assert.ok(geometry.content <= geometry.viewport + 1, `${mode}: help does not overflow horizontally`);
+  }
+  await harness.capture(page, `${prefix}-help-all-modes`, true);
+  await dialog.locator('button:visible').last().focus();
   await page.keyboard.press('Tab');
-  assert.equal(await dialog.evaluate(el => el.contains(document.activeElement)), true, 'Help retains Tab focus');
+  assert.equal(await dialog.evaluate(element => element.contains(document.activeElement)), true, 'Help traps keyboard focus');
   await page.keyboard.press('Escape');
-  assert.equal(await dialog.count(), 0, 'Escape closes help');
-  assert.match(await page.locator(':focus').innerText(), /วิธีเล่น/, 'Focus returns to help opener');
+  await dialog.waitFor({ state: 'detached' });
+  assert.match(await page.locator(':focus').innerText(), /วิธีเล่น/);
 }
-async function leaveRoom(page) {
-  await page.locator('.exit-btn').click();
-  const dialog = page.getByRole('alertdialog');
-  await dialog.waitFor();
-  await dialog.locator('.popup-cancel').click();
-  assert.equal(await page.locator('.game-main').count(), 1, 'Cancel preserves room');
-  await page.locator('.exit-btn').click();
-  await page.getByRole('alertdialog').locator('.popup-danger').click();
-  await page.locator('#nickname').waitFor();
+async function readinessReset(fixture, host, guest) {
+  await host.getByRole('button', { name: 'เข้าใจแล้ว พร้อมเล่น', exact: true }).click();
+  await guest.getByRole('button', { name: 'เข้าใจแล้ว พร้อมเล่น', exact: true }).click();
+  await waitUntil(() => fixture.project(fixture.latest(), 'host').readyPlayerIds.length === 2, 'Both players ready');
+  const original = fixture.project(fixture.latest(), 'host');
+  await settingsOpen(host);
+  fixture.delays.settings = 350;
+  await setting(host, 'เวลาตอบ', 90);
+  assert.equal(await host.locator('.lobby-start-btn').isDisabled(), true, 'Pending setting save blocks readiness and start');
+  await waitUntil(() => fixture.latest().settings.seconds === 90, 'Changed time saved');
+  fixture.delays.settings = 0;
+  assert.deepEqual(fixture.project(fixture.latest(), 'host').readyPlayerIds, [], 'Rule changes reset every acknowledgement');
+  await harness.refresh(host, guest);
+  await setting(host, 'เวลาตอบ', 120);
+  await waitUntil(() => fixture.latest().settings.seconds === 120, 'Original time restored');
+  const stale = fixture.request('guest', 'gameAction', { action: 'ready', roomId: fixture.latest().id,
+    answers: JSON.stringify({ __tutorial: original.tutorialKey }), settings: JSON.stringify(original.settings) });
+  assert.ok(stale.errors, 'Old acknowledgement is rejected after settings A→B→A');
+  assert.deepEqual(fixture.project(fixture.latest(), 'guest').readyPlayerIds, []);
+  await harness.refresh(host, guest);
+  await settingsOpen(host, false);
 }
-async function selectMode(page, mode) {
-  const names = { letter: 'พยัญชนะ', category: 'หมวดใหญ่', tail: 'คำท้าย' };
-  const group = page.getByRole('group', { name: 'เลือกโหมดเกม' });
-  await group.getByRole('button', { name: new RegExp(names[mode]) }).click();
-  assert.equal(await group.locator('[aria-pressed="true"]').count(), 1, `${mode}: exactly one mode selected`);
-  assert.match(await group.locator('[aria-pressed="true"]').innerText(), new RegExp(names[mode]));
+async function begin(fixture, host, guest, mode, prefix) {
+  if (mode === 'tail') {
+    for (let index = 2; index < 8; index++) {
+      fixture.perform(`peer-${index}`, 'join', undefined, undefined, `นักคิดคำศัพท์คนที่${index+1}`);
+      fixture.readyPeer(`peer-${index}`);
+    }
+    await harness.refresh(host, guest);
+  }
+  await host.locator(`.lobby-view .game-tutorial[data-mode="${mode}"]`).waitFor();
+  await guest.locator(`.lobby-view .game-tutorial[data-mode="${mode}"]`).waitFor();
+  await harness.capture(host, `${prefix}-${mode}-tutorial`);
+  await assertNoOverflow(guest, `${prefix}-${mode}-guest-tutorial`);
+  const snapshot = fixture.project(fixture.latest(), 'host');
+  const denied = fixture.request('host', 'gameAction', { action: 'start', roomId: fixture.latest().id,
+    settings: JSON.stringify(snapshot.settings) });
+  assert.ok(denied.errors, 'Server rejects start before everyone acknowledges the rules');
+  assert.equal(fixture.latest().phase, 'lobby');
+  await host.getByRole('button', { name: 'เข้าใจแล้ว พร้อมเล่น', exact: true }).click();
+  const start = host.getByRole('button', { name: /^เริ่มเกม \d+ คน$/ });
+  await start.waitFor();
+  assert.equal(await start.isDisabled(), true, 'Owner waits for the other player');
+  await guest.getByRole('button', { name: 'เข้าใจแล้ว พร้อมเล่น', exact: true }).click();
+  await harness.refresh(host, guest);
+  await waitUntil(() => start.isEnabled(), 'Start enables after the real ready quorum');
+  await start.click();
+  await waitUntil(() => fixture.latest().phase === 'playing', `${mode} starts`);
+  await harness.refresh(host, guest);
+  await host.locator(mode === 'tail' ? '.tail-mode' : mode === 'letter' || mode === 'category' ? '.answer-list' : `section.party-play.party-${mode}`).waitFor();
+  if (mode === 'challenge') {
+    await harness.capture(host, `${prefix}-challenge-targets`);
+    assert.equal(await host.locator('.party-play').evaluate(element => getComputedStyle(element).position), 'static', 'The game surface must not inherit its sticky banner styles');
+  }
+}
+function solve(party, selectedSlots = party.slots) {
+  const answers = {};
+  for (const slot of selectedSlots) {
+    const word = partyWordPool(slot.category).find(value => checkPartyAnswer(party, slot.id, value, answers).status === 'accepted');
+    assert.ok(word, `Generated ${party.mode}/${slot.category}/${slot.letter || '*'} has an answer`);
+    answers[slot.id] = word;
+  }
+  return answers;
+}
+async function typeParty(page, fixture, viewer, answers) {
+  for (const [slot, word] of Object.entries(answers)) {
+    if (fixture.latest().party.mode === 'bingo') await page.locator(`[data-bingo-slot="${slot}"]`).click();
+    const input = page.locator(`input[data-party-slot="${slot}"]`);
+    await input.fill(word);
+    assert.equal(await input.getAttribute('aria-invalid'), 'false');
+    assert.ok(await input.evaluate(element => parseFloat(getComputedStyle(element).fontSize) >= 16), 'Party inputs avoid mobile focus zoom');
+  }
+  await waitUntil(() => Object.entries(answers).every(([slot, value]) => fixture.latest().submissions[viewer]?.[slot] === value), 'Latest party answers reach reducer');
+}
+async function classic(fixture, host, prefix) {
+  const match = fixture.latest();
+  const slot = match.categories[0];
+  const category = match.topicCategory || slot;
+  const word = partyWordPool(category).find(candidate => validRoundAnswer(candidate, match.letter, slot, match.topicCategory));
+  assert.ok(word);
+  await host.locator('.answer-item input').first().fill(word);
+  await host.locator('.answer-accepted').first().waitFor();
+  await waitUntil(() => fixture.latest().submissions.host?.[slot] === word, 'Classic autosave reaches real reducer');
+  await host.evaluate(() => window.scrollTo(0, 400));
+  const geometry = await host.locator('.challenge-banner').evaluate(element => ({ top: element.getBoundingClientRect().top, expected: parseFloat(getComputedStyle(element).top) || 0 }));
+  assert.ok(Math.abs(geometry.top-geometry.expected) <= 1, 'Classic banner sticks to actual safe-area top');
+  await harness.capture(host, `${prefix}-classic-scrolled`, true);
+  return { host: 2, guest: 0 };
+}
+async function bingo(fixture, host, guest) {
+  const party = fixture.latest().party;
+  const answers = solve(party, [0, 1, 2, 4, 8].map(index => party.slots[index]));
+  await typeParty(host, fixture, 'host', answers);
+  await host.locator('[data-bingo-slot="b3"]').click();
+  assert.equal(await host.locator('#bingo-answer').isDisabled(), true, 'A sixth bingo cell cannot be filled');
+  const excess = { ...answers, b3: solve(party, [party.slots[3]]).b3, __round: String(fixture.latest().round) };
+  const denied = fixture.request('host', 'gameAction', { action: 'party-draft', roomId: fixture.latest().id, answers: JSON.stringify(excess) });
+  assert.ok(denied.errors, 'Reducer independently enforces the five-answer limit');
+  assert.equal(Object.values(fixture.latest().submissions.host).filter(Boolean).length, 5);
+  assert.deepEqual(fixture.project(fixture.latest(), 'guest').party.myAnswers, {}, 'Opponent cannot read the filled bingo words');
+  await host.reload({ waitUntil: 'networkidle' });
+  await host.locator('.bingo-board').waitFor();
+  assert.equal(await host.locator('.bingo-cell.is-correct').count(), 5, 'Rejoining restores only the authenticated player drafts');
+  await harness.refresh(guest);
+  return { host: 16, guest: 0 };
+}
+async function forbidden(fixture, host) {
+  const party = fixture.latest().party;
+  const invalid = partyWordPool(party.slots[0].category).find(word => word.includes(party.forbiddenLetter));
+  assert.ok(invalid, 'Generated forbidden round has a visible counterexample');
+  const first = host.locator('input[data-party-slot="w0"]');
+  await first.fill(invalid);
+  assert.equal(await first.getAttribute('aria-invalid'), 'true', 'Forbidden character is immediately explained');
+  const answers = solve(party);
+  await typeParty(host, fixture, 'host', answers);
+  return { host: 6, guest: 0 };
+}
+async function matching(fixture, host, guest) {
+  const answers = solve(fixture.latest().party);
+  await typeParty(host, fixture, 'host', answers);
+  assert.deepEqual(fixture.project(fixture.latest(), 'guest').party.myAnswers, {}, 'Matching does not reveal the peer answer before choosing');
+  await typeParty(guest, fixture, 'guest', answers);
+  return { host: 1, guest: 1 };
+}
+async function challenge(fixture, host) {
+  assert.equal(await host.locator('input[data-party-slot]').count(), 0, 'Word entry waits for a target');
+  await host.getByRole('button', { name: 'เลือกเป้าหมาย 3 คำ', exact: true }).click();
+  await waitUntil(() => fixture.latest().party.targets.host === 3, 'Target selected on server');
+  await waitUntil(() => host.locator('input[data-party-slot]').count().then(count => count === 3), 'Target selection shows exactly three answer inputs');
+  assert.equal(await host.getByRole('button', { name: 'เลือกเป้าหมาย 5 คำ', exact: true }).count(), 0, 'Chosen target is no longer editable');
+  const denied = fixture.request('host', 'gameAction', { action: 'challenge-target', roomId: fixture.latest().id,
+    answers: JSON.stringify({ __round: String(fixture.latest().round), target: '7' }) });
+  assert.ok(denied.errors, 'Reducer locks the target even before any words are entered');
+  await typeParty(host, fixture, 'host', solve(fixture.latest().party, fixture.latest().party.slots.slice(0, 3)));
+  return { host: 5, guest: 0 };
+}
+async function detective(fixture, host, guest, prefix) {
+  const room = fixture.latest();
+  const secret = room.party.detective.secret;
+  assert.equal(room.party.detective.clueGiverId, 'host');
+  await host.locator('.detective-secret').waitFor();
+  assert.equal(await guest.locator('.detective-secret').count(), 0);
+  assert.equal(fixture.project(room, 'guest').party.detective.secret, undefined);
+  assert.equal(fixture.project(room, 'outsider').party.detective.secret, undefined);
+  const received = fixture.responses.filter(response => response.viewer === 'guest')
+    .map(response => response.result.data?.snapshot ?? response.result.data)
+    .filter(data => data?.phase === 'playing' && data?.party?.mode === 'detective');
+  assert.ok(received.length > 0);
+  assert.ok(received.every(data => !Object.hasOwn(data.party.detective, 'secret')), 'Actual guest transport responses never include secret property while playing');
+  assert.ok(received.every(data => !JSON.stringify(data).includes(secret)), 'The unrevealed answer cannot leak under a different transport field');
+  assert.equal(await guest.locator('#detective-input').isDisabled(), true, 'Guesser waits for a published clue');
+  const clue = ['ลองนึกถึงสิ่งที่คุณคุ้นเคย', 'เป็นเรื่องที่พบได้ในชีวิตประจำวัน', 'ใช้ความคิดแล้วลองทายกันดู'].find(text => !text.includes(secret));
+  await host.getByRole('textbox', { name: 'คำใบ้ให้เพื่อน' }).fill(clue);
+  await host.getByRole('button', { name: 'ส่งคำใบ้', exact: true }).click();
+  await waitUntil(() => fixture.latest().party.detective.clues.length === 1, 'Clue saved');
+  await harness.refresh(guest);
+  await waitUntil(() => guest.locator('#detective-input').isEnabled(), 'Guesser receives clue');
+  await guest.getByRole('textbox', { name: 'คำทายของคุณ' }).fill('คำทดสอบที่ไม่ใช่เฉลย');
+  await guest.getByRole('button', { name: 'ส่งคำทาย', exact: true }).click();
+  await waitUntil(() => fixture.latest().party.detective.guesses.guest?.length === 1, 'First guess saved');
+  assert.equal(await guest.locator('#detective-input').isDisabled(), true, 'One guess per clue stage');
+  fixture.expireCurrentPhase();
+  assert.equal(fixture.latest().party.detective.stage, 2);
+  await harness.refresh(host, guest);
+  await waitUntil(() => host.locator('#detective-input').isEnabled(), 'Next-stage clue input enables');
+  const stale = fixture.request('host', 'gameAction', { action: 'detective-clue', roomId: room.id,
+    answers: JSON.stringify({ __round: String(room.round), __stage: '1', text: clue }) });
+  assert.ok(stale.errors, 'Delayed clue for the previous stage is rejected');
+  await host.getByRole('textbox', { name: 'คำใบ้ให้เพื่อน' }).fill(clue);
+  await host.getByRole('button', { name: 'ส่งคำใบ้', exact: true }).click();
+  await waitUntil(() => fixture.latest().party.detective.clues.length === 2, 'Second-stage clue saved');
+  await harness.refresh(guest);
+  await waitUntil(() => guest.locator('#detective-input').isEnabled(), 'Second-stage guess enables');
+  await harness.capture(guest, `${prefix}-detective-private-guest`);
+  await harness.capture(host, `${prefix}-detective-playing`);
+  await guest.getByRole('textbox', { name: 'คำทายของคุณ' }).fill(secret);
+  await guest.getByRole('button', { name: 'ส่งคำทาย', exact: true }).click();
+  await waitUntil(() => fixture.latest().party.detective.solved.guest === 2, 'Second-stage answer earns two points');
+  assert.equal(fixture.latest().phase, 'review', 'All remaining guessers solving ends the round promptly');
+  assert.equal(fixture.project(fixture.latest(), 'guest').party.detective.secret, secret, 'Review reveals the answer to everyone');
+  await harness.refresh(host, guest);
+  return { host: 1, guest: 2 };
+}
+async function tail(fixture, host, prefix) {
+  const state = fixture.latest();
+  const candidates = [...new Set([...Object.values(WORD_BANK).flat(), ...TAIL_EXTRA_WORDS])];
+  const word = candidates.filter(word => word.length <= 48 && tailWordStatus(word, state.letter, []) === 'ok').sort((a, b) => b.length-a.length)[0];
+  assert.ok(word, 'Tail start has a playable word');
+  await host.locator('#tail-word').fill(word);
+  await host.getByRole('button', { name: 'ส่งคำ', exact: true }).click();
+  await waitUntil(() => fixture.latest().tail.currentId !== 'host', 'Tail submission advances to another player');
+  assert.equal(await host.locator('#tail-word').isDisabled(), true);
+  assert.equal(await host.locator('.tail-seat').count(), 8);
+  const overlaps = await host.locator('.tail-seat').evaluateAll(seats => {
+    const bounds = seats.map(seat => seat.getBoundingClientRect());
+    return bounds.flatMap((a, index) => bounds.slice(index+1).flatMap((b, other) =>
+      Math.min(a.right,b.right)-Math.max(a.left,b.left)>1 && Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1 ? [`${index}/${index+other+1}`] : []));
+  });
+  assert.deepEqual(overlaps, [], 'Eight seats with long names do not overlap');
+  await harness.capture(host, `${prefix}-tail-playing`);
+  for (let index = 0; index < 7; index++) fixture.expireCurrentPhase();
+  assert.equal(fixture.latest().phase, 'final');
+  assert.equal(Object.keys(fixture.latest().tail.eliminated).length, 7);
+}
+async function settle(fixture, host, guest, mode, expected, prefix) {
+  if (mode !== 'tail') {
+    if (fixture.latest().phase === 'playing') fixture.expireCurrentPhase();
+    assert.equal(fixture.latest().phase, 'review');
+    const entries = fixture.latest().history.at(-1).entries;
+    for (const [id, points] of Object.entries(expected)) assert.equal(entries.find(entry => entry.id === id)?.points, points, `${mode}/${id} scored correctly`);
+    await harness.refresh(host, guest);
+    await host.locator(mode === 'letter' || mode === 'category' ? '.results-view' : '.party-review').first().waitFor();
+    await harness.capture(host, `${prefix}-${mode}-review`);
+    const scores = fixture.latest().players.map(player => player.score);
+    fixture.query('host', 'getGame', { roomId: fixture.latest().id });
+    fixture.query('guest', 'getGame', { roomId: fixture.latest().id });
+    assert.deepEqual(fixture.latest().players.map(player => player.score), scores, 'Repeated reads cannot award a round twice');
+    fixture.expireCurrentPhase();
+    assert.equal(fixture.latest().phase, 'final');
+  }
+  await harness.refresh(host, guest);
+  await host.locator('.final-view').waitFor();
+  await harness.capture(host, `${prefix}-${mode}-final`);
+  if (mode === 'matching') {
+    assert.equal(await host.locator('.final-player.is-winner').count(), 2, 'Equal matching scores produce shared winners');
+  }
+  await host.locator('.rematch-floating').click();
+  assert.equal(await host.locator('.rematch-floating').isDisabled(), true, 'Vote is not duplicated');
+  for (const player of fixture.latest().players.filter(player => !['host', 'guest'].includes(player.id))) fixture.perform(player.id, 'rematch');
+  await guest.locator('.rematch-floating').click();
+  await waitUntil(() => fixture.latest().phase === 'lobby', 'Everyone votes to return to lobby');
+  await harness.refresh(host, guest);
+  await host.locator('.lobby-view').waitFor();
+  assert.deepEqual(fixture.project(fixture.latest(), 'host').readyPlayerIds, [], 'Rematch requires fresh tutorial acknowledgement');
 }
 
 try {
-  browser = await chromium.launch({ headless: true,
-    ...(process.env.KHAMWAI_CHROMIUM ? { executablePath: process.env.KHAMWAI_CHROMIUM } : {}),
-    args: ['--no-sandbox', '--disable-dev-shm-usage'] });
-  for (const viewport of [{ width: 320, height: 740 }, { width: 390, height: 844 }, { width: 820, height: 1180 }, { width: 1180, height: 820 }, { width: 1440, height: 1000 }]) {
-    const { context, page, errors } = await preparePage(viewport);
+  for (const viewport of viewports) {
     const prefix = `${viewport.width}x${viewport.height}`;
+    const fixture = new GameFixture();
+    const host = await harness.page(fixture, 'host', viewport);
+    const guest = await harness.page(fixture, 'guest', viewport);
+    const completed = [];
     try {
-      await screenshot(page, `${prefix}-home`);
-      await openHelp(page);
-      await page.locator('#nickname').fill('วุฒิ');
-      assert.ok(await page.locator('#nickname').evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 16), 'Nickname input avoids mobile focus zoom');
-      await page.locator('.room-mode-switch').getByRole('button', { name: 'สร้างห้อง', exact: true }).click();
-      await selectMode(page, 'tail');
-      assert.equal(await page.locator('.settings-choice-trigger').count(), 1, 'Tail exposes only per-turn time');
-      await selectMode(page, 'category');
-      assert.equal(await page.locator('.settings-choice-trigger').count(), 3);
-      await selectMode(page, 'letter');
-      await page.locator('.settings-choice-trigger').last().click();
-      const settingsDialog = page.getByRole('dialog');
-      await settingsDialog.waitFor();
-      await settingsDialog.getByRole('button', { name: /60/ }).click();
-      assert.match(await page.locator('.settings-choice-trigger').last().innerText(), /60/);
-      await screenshot(page, `${prefix}-create`);
-      await page.locator('.join-card > .primary-btn, .room-mode-content > .primary-btn').click();
-      await page.locator('.lobby-view').waitFor();
-      await screenshot(page, `${prefix}-lobby`);
-      await page.locator('.lobby-start-btn').click();
-      await page.locator('.answer-item').first().waitFor();
-      const input = page.locator('.answer-item input').first();
-      assert.ok(await input.evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 16), 'Answer input avoids mobile focus zoom');
-      await input.fill('กบ');
-      await page.locator('.answer-accepted').first().waitFor();
-      await waitAssert(page, () => globalThis.__uiFixture.calls.some(call => call.action === 'draft' && JSON.parse(call.answers).animal === 'กบ'), 'Typed answer autosaves');
-      await page.evaluate(() => window.scrollTo(0, 400));
-      const sticky = await page.locator('.challenge-banner').first().evaluate(el => ({
-        position: getComputedStyle(el).position, top: el.getBoundingClientRect().top,
-        expected: parseFloat(getComputedStyle(el).top) || 0
-      }));
-      assert.equal(sticky.position, 'sticky', 'Round timer stays sticky');
-      assert.ok(Math.abs(sticky.top-sticky.expected) <= 1, `${prefix}: sticky banner top ${sticky.top} matches safe area ${sticky.expected}`);
-      await page.screenshot({ path: path.join(output, `${prefix}-playing-scrolled.png`) });
-      await screenshot(page, `${prefix}-playing`);
-      await openHelp(page);
-      await page.evaluate(() => globalThis.__uiFixture.setPhase('review'));
-      await page.locator('.results-view').waitFor();
-      await screenshot(page, `${prefix}-review`);
-      await page.evaluate(() => globalThis.__uiFixture.tieFinal());
-      await page.locator('.final-view').waitFor();
-      assert.equal(await page.locator('.final-player.is-winner').count(), 2, 'Tied leaders both receive winner styling');
-      assert.equal(await page.locator('.final-player > [aria-label="อันดับ 1"]').count(), 2, 'Tied leaders share rank one');
-      assert.equal(await page.locator('.final-player > [aria-label="อันดับ 3"]').count(), 1, 'Next player ranks third');
-      assert.match(await page.locator('.final-view h2').innerText(), /ชนะร่วมกัน/);
-      await screenshot(page, `${prefix}-final`);
-      await page.locator('.rematch-floating').click();
-      assert.equal(await page.locator('.rematch-floating').isDisabled(), true, 'Rematch vote cannot be repeated');
-      await leaveRoom(page);
-      await page.locator('.public-room-join').first().click();
-      await page.locator('.lobby-view').waitFor();
-      assert.equal(await page.locator('.lobby-start-btn').count(), 0, 'Guest cannot start room');
-      await screenshot(page, `${prefix}-guest-lobby`);
-      await page.evaluate(() => globalThis.__uiFixture.changeSettings({ mode: 'category', rounds: 7, categories: 6, seconds: 75 }));
-      await page.waitForFunction(() => document.querySelector('.waiting-settings')?.textContent.includes('7 รอบ'));
-      await page.evaluate(() => globalThis.__uiFixture.transferOwnership('you'));
-      await page.locator('.lobby-start-btn').waitFor();
-      assert.match(await page.locator('.game-mode-picker [aria-pressed="true"]').innerText(), /หมวดใหญ่/);
-      const transferValues = await page.locator('.settings-choice-trigger').allTextContents();
-      assert.match(transferValues[0], /7 รอบ/); assert.match(transferValues[1], /6 คำ/); assert.match(transferValues[2], /75 วินาที/);
-      await page.locator('.lobby-start-btn').click();
-      await page.locator('.answer-item').first().waitFor();
-      const transferStart = await page.evaluate(() => JSON.parse(globalThis.__uiFixture.calls.filter(call => call.action === 'start').at(-1).settings));
-      assert.deepEqual(transferStart, { mode: 'category', rounds: 7, categories: 6, seconds: 75 }, 'New owner starts with the latest server settings');
-      assert.equal(await page.locator('.answer-item').count(), 6);
-      await screenshot(page, `${prefix}-category`);
-      await leaveRoom(page);
-      await page.locator('.room-mode-switch').getByRole('button', { name: 'สร้างห้อง', exact: true }).click();
-      await selectMode(page, 'tail');
-      await page.locator('.join-card > .primary-btn, .room-mode-content > .primary-btn').click();
-      await page.locator('.lobby-start-btn').waitFor();
-      await page.evaluate(() => globalThis.__uiFixture.fillRoom());
-      await page.waitForFunction(() => document.querySelector('.lobby-start-btn')?.textContent.includes('8 คน'));
-      await page.locator('.lobby-start-btn').click();
-      await page.locator('#tail-word').waitFor();
-      await page.locator('#tail-word').fill('กบ');
-      await page.locator('.tail-answer-form button[type="submit"]').click();
-      await waitAssert(page, () => globalThis.__uiFixture.calls.some(call => call.action === 'tail-submit'), 'Tail uses explicit submission');
-      assert.equal(await page.locator('#tail-word').isDisabled(), true, 'Next player turn disables current answer field');
-      await page.evaluate(() => globalThis.__uiFixture.stressTail());
-      await page.waitForFunction(() => document.querySelector('.tail-challenge')?.textContent.includes('การพัฒนาระบบคอมพิวเตอร์'));
-      assert.equal(await page.locator('.tail-seat').count(), 8, 'Eight-player circle is rendered');
-      const overlaps = await page.locator('.tail-seat').evaluateAll(seats => {
-        const bounds = seats.map(seat => seat.getBoundingClientRect());
-        return bounds.flatMap((a, index) => bounds.slice(index + 1).flatMap((b, other) =>
-          Math.min(a.right,b.right)-Math.max(a.left,b.left)>1 && Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1
-            ? [`${index}/${index+other+1}`] : []));
-      });
-      assert.deepEqual(overlaps, [], 'Eight-player seat labels must not overlap');
-      await screenshot(page, `${prefix}-tail`);
-      assert.deepEqual(errors, [], 'No uncaught browser errors');
-      reports.push({ viewport, result: 'passed', checks: ['home', 'help-focus-escape', 'exclusive-modes', 'settings', 'owner-lobby', 'autosave', 'sticky-round', 'review', 'final-vote', 'guest-join', 'tail-submit', 'host-transfer-settings', 'shared-winner-ranks', 'eight-player-tail', 'no-overflow'] });
+      await harness.capture(host, `${prefix}-home`);
+      await helpAllModes(host, prefix);
+      await host.locator('#nickname').fill('วุฒิ');
+      await host.locator('.room-mode-switch').getByRole('button', { name: 'สร้างห้อง', exact: true }).click();
+      await chooseMode(host, 'letter');
+      await setting(host, 'จำนวนรอบ', 1);
+      await setting(host, 'เวลาตอบ', 120);
+      await host.locator('.room-mode-content > .primary-btn').click();
+      await host.locator('.lobby-view').waitFor();
+      await guest.locator('#nickname').fill('เพื่อนร่วมเกม');
+      await guest.locator('.public-room-join').first().click();
+      await guest.locator('.lobby-view').waitFor();
+      await harness.refresh(host, guest);
+      await readinessReset(fixture, host, guest);
+      for (const mode of modeOrder) {
+        if (mode !== 'letter') {
+          await settingsOpen(host);
+          await chooseMode(host, mode);
+          await waitUntil(() => fixture.latest().settings.mode === mode, `${mode} settings save`);
+          await settingsOpen(host, false);
+          await harness.refresh(host, guest);
+        }
+        await begin(fixture, host, guest, mode, prefix);
+        let expected;
+        if (mode === 'letter' || mode === 'category') expected = await classic(fixture, host, `${prefix}-${mode}`);
+        else if (mode === 'bingo') expected = await bingo(fixture, host, guest);
+        else if (mode === 'forbidden') expected = await forbidden(fixture, host);
+        else if (mode === 'matching') expected = await matching(fixture, host, guest);
+        else if (mode === 'challenge') expected = await challenge(fixture, host);
+        else if (mode === 'detective') expected = await detective(fixture, host, guest, prefix);
+        else await tail(fixture, host, prefix);
+        if (mode !== 'tail' && mode !== 'detective') await harness.capture(host, `${prefix}-${mode}-playing`);
+        if (fixture.latest().party && mode !== 'detective') {
+          const denied = fixture.request('host', 'gameAction', { action: 'party-draft', roomId: fixture.latest().id,
+            answers: JSON.stringify({ __round: '0' }) });
+          assert.ok(denied.errors, 'Stale-round party draft is rejected');
+        }
+        await settle(fixture, host, guest, mode, expected, prefix);
+        completed.push(mode);
+        console.log(`${prefix}: ${mode} passed`);
+      }
+      assert.deepEqual(harness.errors, [], 'No uncaught browser errors');
+      reports.push({ viewport, result: 'passed', modes: completed,
+        checks: ['real-reducer-scoring', 'ready-quorum', 'settings-ABA-acknowledgement', 'rematch-readiness-reset', 'help-focus', 'eight-mode-tutorials', 'no-horizontal-overflow',
+          ...(completed.some(mode => ['bingo', 'forbidden', 'matching', 'challenge'].includes(mode)) ? ['mobile-input-size', 'stale-round-actions'] : []),
+          ...(completed.includes('bingo') ? ['bingo-five-limit', 'draft-rejoin'] : []),
+          ...(completed.includes('detective') ? ['detective-private-projection', 'detective-stage-limit'] : []),
+          ...(completed.includes('challenge') ? ['locked-challenge-target', 'target-controls-visible'] : []),
+          ...(completed.includes('matching') ? ['shared-winners'] : []),
+          ...(completed.includes('tail') ? ['eight-player-tail'] : [])] });
     } catch (error) {
-      await page.screenshot({ path: path.join(output, `${prefix}-failure.png`), fullPage: true });
-      await writeFile(path.join(output, `${prefix}-failure.html`), await page.content());
-      reports.push({ viewport, result: 'failed', error: error.message, browserErrors: errors });
+      await host.screenshot({ path: path.join(harness.output, `${prefix}-failure.png`), fullPage: true });
+      await writeFile(path.join(harness.output, `${prefix}-failure.html`), await host.content());
+      reports.push({ viewport, result: 'failed', completedModes: completed, error: error.message });
       throw error;
-    } finally {
-      await context.close();
-    }
+    } finally { await harness.closePages(); }
   }
 } finally {
-  await writeFile(path.join(output, 'report.json'), JSON.stringify({ backend: 'isolated browser fixture; live AWS not tested', reports }, null, 2));
-  await browser?.close();
-  await server.close();
+  await harness.report({ reports, browserErrors: harness.errors });
+  await harness.close();
 }
-console.log(JSON.stringify({ result: 'passed', output, reports }, null, 2));
+console.log(JSON.stringify({ result: 'passed', output: harness.output, reports }, null, 2));
