@@ -1,5 +1,7 @@
 import { StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { TailModeView, TailFinalView } from './tail-mode-view.tsx';
+import { ConnectionStatus, FinalPodium, GameHelp, GameModePicker, ModePreview, RulesCard, Scoreboard, WelcomeIntro } from './game-ui.tsx';
+import { GAME_MODE_CONTENT } from './game-content.ts';
 import { createRoot } from 'react-dom/client';
 import { Amplify } from 'aws-amplify';
 import { generateClient } from 'aws-amplify/data';
@@ -29,12 +31,14 @@ const LABELS: Record<string,string> = {
   insect:'แมลง', bird:'นก', dessert:'ขนม', nature:'ธรรมชาติ', furniture:'เฟอร์นิเจอร์',
   material:'วัสดุ', health:'สุขภาพ', tool:'เครื่องมือ', fiction:'ตัวละครในนิยาย', transport:'การเดินทาง'
 };
-const CATEGORY_PREFIX_HINTS:Readonly<Record<string,{prefix:string;example:string;letter:string;generic:string}>>={
-  flower:{prefix:'ดอก',example:'ดอกเมฆอมยิ้ม',letter:'ม ม้า',generic:'ดอกไม้'},
-  bird:{prefix:'นก',example:'นกจักรวาลอมยิ้ม',letter:'จ จาน',generic:'นก'},
-  insect:{prefix:'แมลง',example:'แมลงรุ้งติดจรวด',letter:'ร เรือ',generic:'แมลง'},
-  fish:{prefix:'ปลา',example:'ปลาประกายสายรุ้งวิเศษ',letter:'ป ปลา',generic:'ปลา'},
-  vegetable:{prefix:'ผัก',example:'ผักจรวดนุ่มนิ่ม',letter:'จ จาน',generic:'ผัก'}
+const CATEGORY_PREFIX_HINTS:Readonly<Record<string,{prefix:string;generic:string}>>={
+  dessert:{prefix:'ขนม',generic:'ขนม'},
+  tree:{prefix:'ต้น',generic:'ต้นไม้'},
+  flower:{prefix:'ดอก',generic:'ดอกไม้'},
+  bird:{prefix:'นก',generic:'นก'},
+  insect:{prefix:'แมลง',generic:'แมลง'},
+  fish:{prefix:'ปลา',generic:'ปลา'},
+  vegetable:{prefix:'ผัก',generic:'ผัก'}
 };
 const SYMBOLS: Record<string,string> = {
   animal:'🐾', sport:'🏆', job:'💼', verb:'✎', fruit:'🍋', vegetable:'🥬', food:'🥣', drink:'🥤',
@@ -46,7 +50,7 @@ const SYMBOLS: Record<string,string> = {
 };
 type GameSettings = {rounds:number;categories:number;seconds:number;mode?:'letter'|'category'|'tail'};
 const DEFAULT_SETTINGS:GameSettings={rounds:3,categories:5,seconds:40};
-function modeLabel(mode?:GameSettings['mode']){return mode==='tail'?'คำท้าย':mode==='category'?'หมวดใหญ่':'พยัญชนะ';}
+function modeLabel(mode?:GameSettings['mode']){return GAME_MODE_CONTENT[mode || 'letter'].label;}
 const TIME_OPTIONS=[20,30,40,50,60,75,90,120];
 type SettingKey=keyof GameSettings;
 const SETTINGS_CHOICES:{field:SettingKey;label:string;unit:string;options:number[]}[]=[
@@ -89,7 +93,6 @@ function remainingForAutosave(game:Game,now:number){
 function secondsUntil(when:number, now:number){return Math.max(0,Math.ceil((when-now)/1000));}
 function timeLabel(s:number){return `${Math.floor(s/60).toString().padStart(2,'0')}:${(s%60).toString().padStart(2,'0')}`;}
 function SoundIcon({muted}:{muted:boolean}){return <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Z"/>{muted?<path d="m16 9 5 6m0-6-5 6"/>:<><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></>}</svg>}
-function TrophyIcon(){return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M8 21h8m-4-4v4M6 3h12v7a6 6 0 01-12 0V3zm0 2H3v3a5 5 0 004 4m11-7h3v3a5 5 0 01-4 4" strokeLinecap="round" strokeLinejoin="round"/></svg>}
 function SynonymLearn({letter,categories}:{letter:string;categories:readonly string[]}) {
   const examples=synonymExamplesForRound(letter,categories);
   if(!examples.length)return null;
@@ -140,7 +143,7 @@ function App(){
   const audioRef = useRef<GameAudio|null>(null);
   const audioStateRef = useRef<{roomId:string;round:number;phase:AudioScene;remaining:number}|null>(null);
   const dialogRef = useRef<HTMLElement|null>(null);
-  const openerRef = useRef<HTMLButtonElement|null>(null);
+  const openerRef = useRef<HTMLElement|null>(null);
   const current = useRef<Game|null>(null);
   const appClient = useRef<Api|null>(null);
   const roomRef = useRef('');
@@ -269,7 +272,7 @@ function App(){
   },[]);
   // Trap keyboard focus in custom dialogs and allow Escape without native browser UI.
   useEffect(()=>{
-    if(!exitConfirm && !choicePopup)return;
+    if(!exitConfirm && !choicePopup && !help)return;
     const dialog=dialogRef.current;
     dialog?.querySelector<HTMLElement>('[data-initial-focus]')?.focus();
     const previousOverflow=document.body.style.overflow;
@@ -277,7 +280,7 @@ function App(){
     const keyDown=(event:KeyboardEvent)=>{
       if(event.key==='Escape'){
         event.preventDefault();
-        setExitConfirm(false);setChoicePopup(null);
+        setExitConfirm(false);setChoicePopup(null);setHelp(false);
         openerRef.current?.focus();
       }else if(event.key==='Tab' && dialog){
         const focusable=Array.from(dialog.querySelectorAll<HTMLElement>('button:not(:disabled)'));
@@ -289,7 +292,7 @@ function App(){
     };
     document.addEventListener('keydown',keyDown);
     return()=>{document.removeEventListener('keydown',keyDown);document.body.style.overflow=previousOverflow;};
-  },[exitConfirm,choicePopup]);
+  },[exitConfirm,choicePopup,help]);
   // A round replaces the taller results view with a shorter answer form.
   // Reserve the previous document height in accept() *before* React commits it,
   // so Safari/Chrome cannot clamp or anchor the current scroll position first.
@@ -388,13 +391,16 @@ function App(){
     (async()=>{
       try {
         const res = await fetch('/amplify_outputs.json',{cache:'no-store'});
-        if(!res.ok) throw new Error('ยังไม่ได้ Deploy ระบบออนไลน์บน AWS Amplify (ไม่พบ amplify_outputs.json)');
+        if(!res.ok) throw new Error('ยังเชื่อมต่อเกมไม่ได้ กรุณาลองใหม่อีกครั้ง');
         const outputs=await res.json();
         if(!active) return;
         Amplify.configure(outputs);
         const api=(generateClient as any)();
         appClient.current=api;setClient(api);setStatus('ready');
-      }catch(e){ if(active){setStatus('error');setError(e instanceof Error?e.message:'เชื่อมต่อ AWS ไม่สำเร็จ');} }
+      }catch(e){
+        console.warn('Unable to initialize multiplayer',e);
+        if(active){setStatus('error');setRoomsLoading(false);}
+      }
     })();
     return()=>{active=false;};
   },[]);
@@ -445,12 +451,15 @@ function App(){
     if(next.phase!=='playing' && draftTimerRef.current){
       clearTimeout(draftTimerRef.current);draftTimerRef.current=null;
     }
-    if(next.phase==='lobby' && current.current?.phase!=='lobby'){
+    // Guests follow the room's settings, including the snapshot that makes
+    // them the new host. Only the existing host keeps pending local edits.
+    if(next.phase==='lobby' && (current.current?.phase!=='lobby' ||
+      next.ownerId!==meRef.current || current.current?.ownerId!==next.ownerId)){
       draftSettingsRef.current=next.settings;
       setDraftSettings(next.settings);
       setRoomSettingsStatus('idle');
     }
-    if(next.phase!=='lobby'&&roomSettingsSaverRef.current?.roomId===next.roomId){
+    if((next.phase!=='lobby'||next.ownerId!==meRef.current)&&roomSettingsSaverRef.current?.roomId===next.roomId){
       roomSettingsSaverRef.current.saver.close();
       roomSettingsSaverRef.current=null;
     }
@@ -503,7 +512,7 @@ function App(){
   const join=async(targetRoomId?:string)=>{
     if(workingRef.current || !client)return;
     const trimmed=name.trim().slice(0,18);
-    if(!trimmed){setError('กรุณาใส่ชื่อเล่นก่อนเริ่มเกม');return;}
+    if(!trimmed){setError('ใส่ชื่อเล่นของคุณก่อนเข้าห้องนะ');document.getElementById('nickname')?.focus();return;}
     const invalidNickname=nicknameValidationMessage(trimmed);
     if(invalidNickname){setError(invalidNickname);return;}
     setError('');setWorking(true);workingRef.current=true;
@@ -795,8 +804,12 @@ function App(){
     finally{workingRef.current=false;setWorking(false);}
   }
   function closeCustomDialog(){
-    setExitConfirm(false);setChoicePopup(null);
+    setExitConfirm(false);setChoicePopup(null);setHelp(false);
     openerRef.current?.focus();
+  }
+  function openHelp(button:HTMLButtonElement){
+    openerRef.current=button;
+    setHelp(true);
   }
   function openSetting(field:SettingKey,button:HTMLButtonElement){
     openerRef.current=button;
@@ -821,20 +834,11 @@ function App(){
   const activeChoice=SETTINGS_CHOICES.find(choice=>choice.field===choicePopup);
   const activeChoiceLabel=activeChoice?.field==='categories'&&draftSettings.mode==='category'?'จำนวนคำต่อรอบ':activeChoice?.field==='seconds'&&draftSettings.mode==='tail'?'เวลาต่อคน':activeChoice?.label;
   const settingsControls=<>
-    <div className="game-mode-picker" role="group" aria-label="เลือกโหมดเกม">
-      <button type="button" className={draftSettings.mode!=='category'?'game-mode-option active':'game-mode-option'}
-        aria-pressed={draftSettings.mode!=='category'}
-        onClick={()=>updateRoomSetting('mode','letter')}><strong>โหมดพยัญชนะ</strong><small>อักษรเดียว หลายหมวด</small></button>
-      <button type="button" className={draftSettings.mode==='category'?'game-mode-option active':'game-mode-option'}
-        aria-pressed={draftSettings.mode==='category'}
-        onClick={()=>updateRoomSetting('mode','category')}><strong>โหมดหมวดใหญ่</strong><small>หมวดเดียว หลายอักษร</small></button>
-      <button type="button" className={draftSettings.mode==='tail'?'game-mode-option active':'game-mode-option'}
-        aria-pressed={draftSettings.mode==='tail'}
-        onClick={()=>updateRoomSetting('mode','tail')}><strong>โหมดคำท้าย</strong><small>ส่งคำต่อเป็นวง · คนสุดท้ายชนะ</small></button>
-    </div>
+    <GameModePicker mode={draftSettings.mode} onChange={value=>updateRoomSetting('mode',value)}/>
+    <ModePreview mode={draftSettings.mode}/>
     <div className="settings-grid">{SETTINGS_CHOICES.filter(choice=>draftSettings.mode!=='tail'||choice.field==='seconds').map(choice=><div className="settings-choice-field" key={choice.field}>
       <span className="settings-choice-label">{choice.field==='categories'&&draftSettings.mode==='category'?'จำนวนคำต่อรอบ':choice.field==='seconds'&&draftSettings.mode==='tail'?'เวลาต่อคน':choice.label}</span>
-      <button type="button" className="settings-choice-trigger" aria-label={`เลือก${choice.field==='categories'&&draftSettings.mode==='category'?'จำนวนคำต่อรอบ':choice.label} ค่าปัจจุบัน ${draftSettings[choice.field]} ${choice.field==='categories'&&draftSettings.mode==='category'?'คำ':choice.unit}`} aria-haspopup="dialog" aria-expanded={choicePopup===choice.field}
+      <button type="button" className="settings-choice-trigger" aria-label={`เลือก${choice.field==='categories'&&draftSettings.mode==='category'?'จำนวนคำต่อรอบ':choice.field==='seconds'&&draftSettings.mode==='tail'?'เวลาต่อคน':choice.label} ค่าปัจจุบัน ${draftSettings[choice.field]} ${choice.field==='categories'&&draftSettings.mode==='category'?'คำ':choice.unit}`} aria-haspopup="dialog" aria-expanded={choicePopup===choice.field}
         onClick={e=>openSetting(choice.field,e.currentTarget)}><span>{draftSettings[choice.field]} {choice.field==='categories'&&draftSettings.mode==='category'?'คำ':choice.unit}</span><span className="settings-chevron" aria-hidden="true">⌄</span></button>
     </div>)}</div>
   </>;
@@ -905,10 +909,9 @@ function App(){
     'repeated':'คำนี้เคยใช้แล้ว · หากส่งจะถูกคัดออกทันที'
   };
   return <div className="app-shell">
-    <div className="ambient ambient-left"/><div className="ambient ambient-right"/>
     <header className={playing?'topbar container topbar-playing':'topbar container'}>
-      <a href="/" className="logo" aria-label="คำไว หน้าหลัก"><span className="logo-mark">ค</span><span>คำ<span className="logo-accent">ไว</span><small>THAI WORD PARTY</small></span></a>
-      <div className="top-actions"><span className="live-pill"><span className="live-dot"/>{status==='ready'?'เล่นออนไลน์':'AWS CLOUD'}</span><button type="button" className="sound-toggle" aria-label={audioMuted?'เปิดเสียงเพลงและเอฟเฟกต์':'ปิดเสียงเพลงและเอฟเฟกต์'} aria-pressed={!audioMuted} title={audioMuted?'เปิดเสียง':'ปิดเสียง'} onClick={toggleAudio}><SoundIcon muted={audioMuted}/><span className="sound-button-text">{audioMuted?'เปิดเสียง':'ปิดเสียง'}</span></button><button className="ghost-btn" onClick={()=>setHelp(true)}><span className="help-dot">?</span> วิธีเล่น</button></div>
+      <a href="/" className="logo" aria-label="คำไว หน้าหลัก" onClick={event=>{if(game){event.preventDefault();openerRef.current=event.currentTarget;setExitConfirm(true);}}}><span className="logo-mark">ค</span><span>คำ<span className="logo-accent">ไว</span><small>THAI WORD PARTY</small></span></a>
+      <div className="top-actions"><ConnectionStatus status={status}/><button type="button" className="sound-toggle" aria-label={audioMuted?'เปิดเสียงเพลงและเอฟเฟกต์':'ปิดเสียงเพลงและเอฟเฟกต์'} aria-pressed={!audioMuted} title={audioMuted?'เปิดเสียง':'ปิดเสียง'} onClick={toggleAudio}><SoundIcon muted={audioMuted}/><span className="sound-button-text">{audioMuted?'เปิดเสียง':'ปิดเสียง'}</span></button><button type="button" className="ghost-btn" onClick={event=>openHelp(event.currentTarget)}><span className="help-dot" aria-hidden="true">?</span> วิธีเล่น</button></div>
     </header>
     {pendingBuild?<div className="game-update-notice" role="status" aria-live="polite">
       <span className="game-update-mark" aria-hidden="true">↻</span>
@@ -918,51 +921,45 @@ function App(){
     <div className="audio-toast-region" aria-live="polite" aria-atomic="true">{audioNotice?<p className="audio-notice" role="status">{audioNotice.message}</p>:null}</div>
     <main className="container">
       {!game ? <div className="welcome-layout">
-        <section className="welcome-copy">
-          <div className="eyebrow"><span className="eyebrow-line"/> เกมคำศัพท์ปาร์ตี้ออนไลน์</div>
-          <h1>คิดให้ไว <span>ตอบให้ทัน</span><br/>แล้วมาวัดกัน!</h1>
-          <p className="lead">เลือกเล่นได้สามโหมด: พยัญชนะ หมวดใหญ่ และคำท้าย แข่งตอบคำกับเพื่อนแบบออนไลน์!</p>
-          <div className="floating-letters" aria-hidden="true"><div className="float-card first">ก<span>ไก่</span></div><div className="float-card second">ส<span>เสือ</span></div><div className="float-card third">ม<span>ม้า</span></div></div>
-        </section>
-        <section className="join-card">
-          <div className="card-deco"><span>✳</span><span>✿</span></div>
-          <div className="card-label">READY TO PLAY?</div>
+        <WelcomeIntro/>
+        <section className="join-card" aria-labelledby="room-title">
+          <div className="card-label">เข้าวงสนุกกัน <span>2–8 คน · 3 โหมด</span></div>
           <div className="room-mode-switch" role="group" aria-label="เลือกวิธีเล่น">
             <button type="button" className={mode==='create'?'room-mode active':'room-mode'} aria-pressed={mode==='create'} onClick={()=>{setMode('create');setError('');}}>สร้างห้อง</button>
             <button type="button" className={mode==='join'?'room-mode active':'room-mode'} aria-pressed={mode==='join'} onClick={()=>{setMode('join');setError('');}}>เข้าร่วมห้อง</button>
           </div>
-          <div className="room-intro"><h2>{mode==='join'?'ห้องที่กำลังรอผู้เล่น':'สร้างห้องใหม่'}</h2><p className="muted">{mode==='join'?'ห้องที่เพื่อนสร้างจะปรากฏอัตโนมัติ กดเข้าร่วมได้ทันที':'เลือกโหมดและเวลาตอบ จากนั้นรอเพื่อนเข้ามา'}</p></div>
-          <label htmlFor="nickname">ชื่อเล่นของคุณ</label>
-          <input id="nickname" maxLength={18} autoComplete="nickname" aria-invalid={Boolean(invalidNicknameMessage)} aria-describedby="nickname-validation" value={name} onChange={e=>{setName(e.target.value);setError('');}} onKeyDown={e=>{if(e.key==='Enter'&&mode==='create')void join();}} placeholder="เช่น เจ้าแม่คำศัพท์" />
+          <div className="room-intro"><h2 id="room-title">{mode==='join'?'เข้าห้องเพื่อน':'เปิดห้อง ชวนเพื่อน'}</h2><p className="muted">{mode==='join'?'ใส่ชื่อแล้วเลือกห้องที่กำลังรอ เข้าร่วมได้เลย':'เลือกโหมดที่ชอบ เพื่อนจะเห็นห้องของคุณในรายการ'}</p></div>
+          <div className="nickname-heading"><label htmlFor="nickname">ชื่อเล่นของคุณ</label><small>ไม่เกิน 18 ตัวอักษร</small></div>
+          <input id="nickname" maxLength={18} autoComplete="nickname" enterKeyHint={mode==='create'?'go':'done'} aria-invalid={Boolean(invalidNicknameMessage)} aria-describedby="nickname-validation" value={name} onChange={e=>{setName(e.target.value);setError('');}} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&mode==='create')void join();}} placeholder="ให้เพื่อนรู้ว่าคุณคือใคร" />
           <p id="nickname-validation" className="nickname-validation-slot" role={invalidNicknameMessage?'alert':undefined}>{invalidNicknameMessage}</p>
           <div className="room-mode-content">
           {mode==='join'?<div className="public-room-browser">
-            <div className="public-room-heading"><strong>ห้องที่เปิดอยู่</strong><span>อัปเดตทุก 3 วินาที</span></div>
-            {roomsError?<p role="alert" className="error-message">โหลดห้องไม่สำเร็จ: {roomsError}</p>:null}
-            {roomsLoading?<p className="notice">กำลังค้นหาห้องออนไลน์...</p>:
-            rooms.length===0?<div className="empty-rooms"><strong>ยังไม่มีห้องที่รอผู้เล่น</strong><p>ให้เพื่อนคนหนึ่งกดสร้างห้องก่อน ห้องจะปรากฏที่นี่อัตโนมัติ</p><button type="button" className="secondary-btn" onClick={()=>setMode('create')}>สร้างห้องใหม่</button></div>:
+            <div className="public-room-heading"><strong>ห้องที่รอเพื่อน <span className="room-count">{rooms.length}</span></strong><span>อัปเดตอัตโนมัติ</span></div>
+            {roomsError?<p role="alert" className="error-message">โหลดรายชื่อห้องไม่สำเร็จ กำลังลองเชื่อมต่อใหม่</p>:null}
+            {status==='error'?null:roomsLoading?<div className="room-skeletons" role="status" aria-label="กำลังค้นหาห้อง"><div className="room-skeleton"/><div className="room-skeleton"/><p className="notice">กำลังค้นหาห้องของเพื่อน…</p></div>:
+            rooms.length===0&&!roomsError?<div className="empty-rooms"><span className="empty-room-icon" aria-hidden="true">⌂</span><strong>วงนี้ยังว่าง รอคุณเปิดห้อง</strong><p>สร้างห้องแรก แล้วชวนเพื่อนเข้ามาสนุกด้วยกัน</p><button type="button" className="secondary-btn" onClick={()=>{setMode('create');setError('');}}>สร้างห้องใหม่ <span aria-hidden="true">→</span></button></div>:
             <div className="public-room-list">{rooms.map(room=><div className="public-room-card" key={room.roomId}>
-              <div className="public-room-description"><strong>ห้องของ {room.hostName}</strong><span>● {room.playerCount}/8 คน · {room.settings.mode==='tail'?'คัดออกจนเหลือคนสุดท้าย':room.settings.rounds+' รอบ'} · {modeLabel(room.settings.mode)} · {room.settings.mode==='tail'?'ผลัดกันตอบ':room.settings.categories+(room.settings.mode==='category'?' คำ':' หมวด')} · {room.settings.seconds} วินาที</span></div>
-              <button type="button" className="public-room-join" disabled={working||status!=='ready'||Boolean(invalidNicknameMessage)} onClick={()=>void join(room.roomId)}>{working?'กำลังเข้า...':'เข้าร่วม'}</button>
+              <span className="room-avatar" aria-hidden="true">{room.hostName.charAt(0)}</span>
+              <div className="public-room-description"><strong>ห้องของ {room.hostName}</strong><div className="room-tags"><span>{modeLabel(room.settings.mode)}</span><span>{room.playerCount}/8 คน</span></div><small>{room.settings.mode==='tail'?'ผลัดกันต่อคำ':`${room.settings.rounds} รอบ · ${room.settings.categories} ${room.settings.mode==='category'?'คำ':'หมวด'}`} · {room.settings.seconds} วินาที{room.settings.mode==='tail'?' / คน':''}</small></div>
+              <button type="button" className="public-room-join" aria-label={`เข้าร่วมห้องของ ${room.hostName}`} disabled={working||status!=='ready'||Boolean(invalidNicknameMessage)} onClick={()=>void join(room.roomId)}>{working?'กำลังเข้า...':'เข้าร่วม'} <span aria-hidden="true">→</span></button>
             </div>)}</div>}
-          </div>:<div className="settings-panel welcome-settings"><h3>ตั้งค่าเกมของคุณ</h3>
+          </div>:<div className="settings-panel welcome-settings"><h3>วันนี้เล่นโหมดไหนดี?</h3>
             {settingsControls}</div>}
-          {mode==='create'?<button className="primary-btn" disabled={working||status!=='ready'||Boolean(invalidNicknameMessage)} onClick={()=>void join()}>{working?'กำลังสร้างห้อง...':'สร้างห้อง'} <span>↗</span></button>:null}
+          {mode==='create'?<button type="button" className="primary-btn" disabled={working||status!=='ready'||Boolean(invalidNicknameMessage)} onClick={()=>void join()}>{working?'กำลังเปิดห้อง...':'สร้างห้อง แล้วชวนเพื่อน'} <span aria-hidden="true">→</span></button>:null}
           </div>
-          {status==='loading'?<p className="notice">กำลังเชื่อมต่อเซิร์ฟเวอร์ AWS…</p>:null}
+          {status==='loading'&&mode==='create'?<p className="notice" role="status">กำลังเชื่อมต่อเกม…</p>:null}
           {error?<p className="error-message" role="alert">{error}</p>:null}
-          {status==='error'&&!error?<p className="error-message">ไม่สามารถเชื่อมต่อระบบออนไลน์</p>:null}
+          {status==='error'?<div className="connection-notice" role="alert"><strong>ยังเชื่อมต่อเกมไม่ได้</strong><p>ตรวจการเชื่อมต่ออินเทอร์เน็ต แล้วลองใหม่อีกครั้ง</p><button type="button" className="secondary-btn" onClick={()=>window.location.reload()}>ลองเชื่อมต่อใหม่</button></div>:null}
         </section>
       </div> : <div className={playing?'game-layout game-layout-playing':isOwner&&game.phase==='lobby'?'game-layout game-layout-owner-lobby':'game-layout'}>
         <section className="game-main">
-          <div className="game-status-row"><div><span className="eyebrow tiny">LIVE MATCH <span className="gold-dot">●</span></span><h1 className="game-heading">{game.phase==='lobby'?'รอเพื่อนมาร่วมสนุก':game.phase==='playing'?'ได้เวลาประลองคำ!':game.phase==='review'?'เฉลยคำตอบรอบนี้':'จบเกมแล้ว!'}</h1></div><button type="button" className="exit-btn" onClick={e=>{openerRef.current=e.currentTarget;setExitConfirm(true);}}>ออกจากเกม ×</button></div>
+          <div className="game-status-row"><div><span className="eyebrow tiny">{modeLabel(game.settings.mode)} <span className="gold-dot" aria-hidden="true">●</span></span><h1 className="game-heading">{game.phase==='lobby'?'ห้องของเรา พร้อมสนุกแล้ว':game.phase==='playing'?'ได้เวลาประลองคำ!':game.phase==='review'?'เฉลยคำตอบรอบนี้':'จบเกมแล้ว!'}</h1></div><button type="button" className="exit-btn" onClick={e=>{openerRef.current=e.currentTarget;setExitConfirm(true);}}>ออกจากเกม ×</button></div>
           {error?<p className="error-message" role="alert">{error}</p>:null}
           <div className="game-meta"><span className="round-marker">{isTail?(game.round?`ตาที่ ${game.round}`:isOwner?'ห้องของเรา':'ห้องของเพื่อน'):(game.round?`รอบ ${game.round} / ${game.settings.rounds}`:isOwner?'ห้องของเรา':'ห้องของเพื่อน')}</span><span className="people-marker">◉ {game.players.length} / 8 คน</span></div>
           {game.phase==='lobby'?<div className="lobby-view">
             <div className="lobby-visual"><div className="lobby-ring one"/><div className="lobby-ring two"/><span className="lobby-letter">{isOwner?'จ':'ร'}<span>◈</span></span></div>
-            <h2>{isOwner?'เจ้าของห้อง':'รอเจ้าของห้องเริ่มเกม'}</h2>
-            {!isOwner?<p>เจ้าของห้องจะเริ่มเกมเมื่อพร้อม</p>:null}
-            {!isOwner?<div className="public-room-notice">อยู่ในห้องแล้ว รอเจ้าของห้องเริ่มเกมได้เลย</div>:null}
+            <h2>{isOwner?'เลือกกติกา แล้วชวนเพื่อนมา':'รอเจ้าของห้องเริ่มเกม'}</h2>
+            {!isOwner?<p>คุณอยู่ในห้องแล้ว เจ้าของห้องจะเริ่มเมื่อทุกคนพร้อม</p>:null}
             {isOwner?<div className="settings-panel lobby-settings"><h3>ตั้งค่าห้อง</h3>
               {settingsControls}
               <div className={`settings-auto-save settings-auto-save-${roomSettingsStatus}`} role="status" aria-live="polite">
@@ -973,7 +970,7 @@ function App(){
               </div>
               
             </div>:<div className="waiting-settings">การตั้งค่าห้อง: {isTail?'คัดออกจนเหลือคนสุดท้าย':game.settings.rounds+' รอบ'} · โหมด{modeLabel(game.settings.mode)} · {isTail?'ผลัดกันพิมพ์คนละคำ':game.settings.categories+(game.settings.mode==='category'?' คำ':' หมวด')} · {game.settings.seconds} วินาที<br/>เจ้าของห้อง: {game.players.find(p=>p.id===game.ownerId)?.name||'กำลังรอเจ้าของห้อง'}</div>}
-            {isOwner?<div className="lobby-start-dock"><button type="button" className="primary-btn lobby-start-btn" disabled={working||game.players.length<2} onClick={()=>void ownerAction('start')}>เริ่มเกม {game.players.length} คน <span aria-hidden="true">→</span></button></div>:null}
+            {isOwner?<div className="lobby-start-dock"><p className="lobby-ready-note">{game.players.length<2?'รอเพื่อนอีก 1 คนเพื่อเริ่มเกม':`พร้อมแล้ว ${game.players.length} คน · เริ่มได้เมื่อทุกคนพร้อม`}</p><button type="button" className="primary-btn lobby-start-btn" disabled={working||game.players.length<2} onClick={()=>void ownerAction('start')}>เริ่มเกม {game.players.length} คน <span aria-hidden="true">→</span></button></div>:null}
           </div>:null}
           {playing?<>{isTail&&game.tail?<TailModeView
               tail={game.tail} letter={game.letter} remaining={remaining}
@@ -988,39 +985,30 @@ function App(){
               const requestedLetter=game.topicCategory?id:game.letter;
               const feedback=answerStates[id]||checkAnswerFeedback('',requestedLetter,category);
               const state=feedback.status;
-              const hasPrefixHint=category==='dessert'||category==='tree'||
-                Object.prototype.hasOwnProperty.call(CATEGORY_PREFIX_HINTS,category);
+              const hasPrefixHint=Object.prototype.hasOwnProperty.call(CATEGORY_PREFIX_HINTS,category);
               return <label ref={index===0?firstAnswerRef:undefined} className={`answer-item answer-${state} ${hasPrefixHint&&(!game.topicCategory||index===0)?'answer-item-with-hint':''}`} key={`${game.round}-${id}`}>
                 <span className="answer-number">{String(index+1).padStart(2,'0')}</span>
                 <span className="answer-symbol">{game.topicCategory?requestedLetter:SYMBOLS[id]||'✦'}</span>
                 <span className="answer-category">
                   <span className="answer-text">{game.topicCategory?letterCaption(id):LABELS[id]||id}</span>
-                  {(id==='dessert'||(game.topicCategory==='dessert'&&index===0))?<span className="answer-category-hint">
-                    เติม “ขนม” นำหน้าได้ แต่ให้นับอักษรของชื่อขนมที่ตามมา เช่น “ขนมจรวดสายรุ้ง” นับ จ จาน
-                    <span className="answer-hint-note">ตัวอย่างสมมติ ไม่ใช่คำตอบจริง · “ขนม” คำเดียวใช้ไม่ได้</span>
-                  </span>:null}
-                  {(id==='tree'||(game.topicCategory==='tree'&&index===0))?<span className="answer-category-hint">
-                    เติม “ต้น” นำหน้าได้ แต่ให้นับอักษรของชื่อต้นไม้ที่ตามมา เช่น “ต้นประกายเมฆ” นับ ป ปลา
-                    <span className="answer-hint-note">ตัวอย่างสมมติ ไม่ใช่คำตอบจริง · “ต้น” หรือ “ต้นไม้” คำเดียวใช้ไม่ได้</span>
-                  </span>:null}
                   {CATEGORY_PREFIX_HINTS[category]&&(!game.topicCategory||index===0)?<span className="answer-category-hint">
-                    เติม “{CATEGORY_PREFIX_HINTS[category].prefix}” นำหน้าได้ แต่ไม่นับคำนำหน้าเป็นพยัญชนะต้น
-                    เช่น “{CATEGORY_PREFIX_HINTS[category].example}” นับ {CATEGORY_PREFIX_HINTS[category].letter}
-                    <span className="answer-hint-note">ตัวอย่างสมมติ ไม่ใช่คำตอบจริง · “{CATEGORY_PREFIX_HINTS[category].generic}” คำเดียวใช้ไม่ได้</span>
+                    ไม่นับ “{CATEGORY_PREFIX_HINTS[category].prefix}” นำหน้า · ใช้ชื่อ{CATEGORY_PREFIX_HINTS[category].generic}ที่เฉพาะเจาะจง
                   </span>:null}
                 </span>
                 <span className="answer-input-wrap">
-                  <input disabled={remaining===0} maxLength={48} value={answers[id]||''}
+                  <input disabled={remaining===0} maxLength={48} value={answers[id]||''} autoComplete="off" autoCorrect="off" spellCheck={false}
+                    aria-describedby={`answer-feedback-${index}`}
+                    aria-invalid={state!=='empty'&&state!=='accepted'}
                     onChange={e=>updateWord(id,e.target.value)}
                     onBlur={()=>void flushDraft()}
                     placeholder={game.topicCategory?`คำขึ้นต้นด้วย ${letterCaption(id)}...`:'พิมพ์คำตอบ...'} aria-label={game.topicCategory?`คำหมวด${LABELS[game.topicCategory]} ขึ้นต้นด้วย ${letterCaption(id)}`:`คำตอบหมวด${LABELS[id]}`}/>
-                  <span className={`answer-feedback feedback-${state}`}>{feedback.message}</span>
+                  <span id={`answer-feedback-${index}`} className={`answer-feedback feedback-${state}`}>{feedback.message}</span>
                 </span>
                 <span className={state==='accepted'?'answer-check filled':state==='empty'?'answer-check':'answer-check invalid'}>{state==='accepted'?'✓':state==='empty'?'—':'!'}</span>
               </label>;
             })}</div>
             {game.players.length>1?<section className="masked-answer-panel" aria-label="คำตอบของเพื่อนระหว่างเล่น">
-              <div className="masked-answer-title"><b>คำตอบของเพื่อน</b><small>ขณะเล่นจะแสดง 1234 แทนคำจริง · เฉลยเมื่อหมดเวลา</small></div>
+              <div className="masked-answer-title"><b>คำตอบของเพื่อน</b><small>เห็นแค่ความคืบหน้า · เปิดคำตอบเมื่อหมดเวลา</small></div>
               <div className="masked-answer-scroll">
                 <div className="masked-answer-row masked-answer-header" style={{gridTemplateColumns:`minmax(90px,130px) repeat(${game.categories.length}, 52px)`}}>
                   <span>ผู้เล่น</span>
@@ -1029,7 +1017,7 @@ function App(){
                 {game.players.filter(player=>player.id!==me).map(player=><div className="masked-answer-row" style={{gridTemplateColumns:`minmax(90px,130px) repeat(${game.categories.length}, 52px)`}} key={player.id}>
                   <span className="masked-answer-name" title={player.name}>{player.name}</span>
                   {game.categories.map(id=><span key={id} className={game.maskedAnswers?.[player.id]?.[id]?'mask-token mask-filled':'mask-token'} aria-label={`${player.name} ${game.topicCategory?letterCaption(id):LABELS[id]}: ${game.maskedAnswers?.[player.id]?.[id]?'มีคำตอบแล้ว':'ยังไม่ได้ตอบ'}`}>
-                    {game.maskedAnswers?.[player.id]?.[id]?'1234':'—'}
+                    {game.maskedAnswers?.[player.id]?.[id]?'✓':'—'}
                   </span>)}
                 </div>)}
               </div>
@@ -1042,17 +1030,17 @@ function App(){
             </div>
             <p className="small-center">คำตอบที่พิมพ์จะเห็นเฉพาะคุณระหว่างเล่น · ไม่ต้องกดส่ง ระบบคิดคะแนนจากคำล่าสุดที่บันทึกสำเร็จเมื่อหมดเวลา</p>
           </>}</>:null}
-          {game.phase==='review'&&latest?<div className="results-view"><div className="results-round">ROUND {latest.round} COMPLETE</div><h2>แต้มรอบนี้มาแล้ว!</h2><p>{latest.topicCategory?'หมวดใหญ่':'พยัญชนะ'} <strong className="gold-text">{latest.topicCategory?LABELS[latest.topicCategory]||latest.topicCategory:letterCaption(latest.letter)}</strong> · {latest.round>=game.settings.rounds?'กำลังสรุปคะแนน':remaining===0?'กำลังซิงค์รอบถัดไป':`รอบถัดไปใน ${remaining} วินาที`}</p>
+          {game.phase==='review'&&latest?<div className="results-view"><div className="results-round">จบรอบที่ {latest.round}</div><h2>แต้มรอบนี้มาแล้ว!</h2><p>{latest.topicCategory?'หมวดใหญ่':'พยัญชนะ'} <strong className="gold-text">{latest.topicCategory?LABELS[latest.topicCategory]||latest.topicCategory:letterCaption(latest.letter)}</strong> · {latest.round>=game.settings.rounds?'กำลังสรุปคะแนน':remaining===0?'กำลังซิงค์รอบถัดไป':`รอบถัดไปใน ${remaining} วินาที`}</p>
             <div className="round-results">{latest.entries.slice().sort((a,b)=>b.points-a.points).map((e,i)=><div className="result-person" key={e.id}><span className="rank-bubble">{i+1}</span><span>{e.name} {e.id===me?'(คุณ)':''}</span><strong>+{e.points} คะแนน</strong></div>)}</div>
             <div className="review-grid">{latest.categories.map(id=><div className="review-category" key={id}><h3>{latest.topicCategory?letterCaption(id):SYMBOLS[id]+' '+LABELS[id]}</h3>{latest.entries.map(e=><div key={e.id}><span>{e.name}: {e.answers[id]||'—'}{e.rarityBonus?.[id]?<small className="rarity-bonus"> · คำหายาก +{e.rarityBonus[id]}</small>:null}</span><b>+{e.perCategory[id]}</b></div>)}</div>)}</div>
             {latest.topicCategory?latest.categories.slice(0,3).map(id=><SynonymLearn key={id} letter={id} categories={[latest.topicCategory!]}/>):<SynonymLearn letter={latest.letter} categories={latest.categories}/>}
           </div>:null}
           {game.phase==='final'&&isTail&&game.tail?<TailFinalView tail={game.tail} ordered={ordered} me={me}/>:null}
-          {game.phase==='final'&&!isTail?<div className="final-view"><div className="final-crown">♛</div><p className="results-round">MATCH COMPLETE</p><h2>{leaders.length===1?`${leaders[0]?.name} ชนะการแข่งขัน!`:'เสมอกัน! เก่งทุกคน'}</h2><p>จบครบ {game.settings.rounds} รอบแล้ว · ทุกคนโหวตเล่นอีกครั้งเพื่อกลับล็อบบี้ห้องเดิม</p><div className="final-podium">{ordered.map((p,i)=><div className="final-player" key={p.id}><span>{i===0?'♛':`#${i+1}`}</span><b>{p.name}{p.id===me?' (คุณ)':''}</b><strong>{p.score} <small>คะแนน</small></strong></div>)}</div>{game.history.map(round=><div key={round.round} className="synonym-history">
+          {game.phase==='final'&&!isTail?<div className="final-view"><div className="final-crown">♛</div><p className="results-round">จบการแข่งขัน</p><h2>{leaders.length===1?`${leaders[0]?.name} ชนะการแข่งขัน!`:`${leaders.map(player=>player.name).join(' และ ')} ชนะร่วมกัน!`}</h2><p>จบครบ {game.settings.rounds} รอบแล้ว · ทุกคนโหวตเล่นอีกครั้งเพื่อกลับล็อบบี้ห้องเดิม</p><FinalPodium players={ordered} me={me}/><details className="final-history"><summary>ย้อนดูคำศัพท์จาก {game.history.length} รอบ</summary>{game.history.map(round=><div key={round.round} className="synonym-history">
               <p>รอบ {round.round} · {round.topicCategory?LABELS[round.topicCategory]||round.topicCategory:letterCaption(round.letter)}</p>
               {round.topicCategory?round.categories.slice(0,3).map(id=><SynonymLearn key={id} letter={id} categories={[round.topicCategory!]}/>):<SynonymLearn letter={round.letter} categories={round.categories}/>}
-            </div>)}
-            <p className="small-center">กด “เล่นอีกครั้ง” ที่ปุ่มลอยมุมขวาล่าง · เมื่อทุกคนกดครบ จะกลับล็อบบี้ห้องเดิมพร้อมตั้งค่าเดิม</p></div>:null}
+            </div>)}</details>
+            <p className="small-center">เมื่อทุกคนกด “เล่นอีกครั้ง” จะกลับห้องเดิมพร้อมการตั้งค่าเดิม</p></div>:null}
         </section>
         {playing&&!isTail?<button type="button" className={rushing?'skip-time-floating rush-active':'skip-time-floating'}
           disabled={working||hasSkipped||Boolean(game.timeRush)||remaining<=5}
@@ -1070,16 +1058,16 @@ function App(){
           <span>{hasRematched?'โหวตแล้ว':'เล่นอีกครั้ง'}</span>
           <strong>{rematchCount}/{game.players.length}</strong>
         </button>:null}
-        <aside className="sidebar"><div className="score-card"><div className="sidebar-title"><span className="sidebar-icon"><TrophyIcon/></span><div><h3>{isTail?'อันดับการอยู่รอด':'ตารางคะแนน'}</h3><p>{isTail?'อัปเดตตามตา · คัดออกทีละคน':'อัปเดตทุก 2 วินาที'}</p></div></div><div className="score-list">{ordered.map((p,i)=><div className={`score-player ${p.id===me?'its-you':''}`} key={p.id}><span className={`avatar av${i%5}`}>{p.name.charAt(0).toUpperCase()}</span><div className="player-info"><b>{p.name}{p.id===me?<small> คุณ</small>:null}</b><span>{isTail?(game?.tail?.eliminated[p.id]?.reason==='timeout'?'หมดเวลา':game?.tail?.eliminated[p.id]?.reason==='repeat'?'คำซ้ำ':game?.tail?.eliminated[p.id]?.reason==='left'?'ออกจากเกม':'ยังอยู่ในเกม'):(i===0?'อันดับ 1':`อันดับ ${i+1}`)}</span></div><strong>{isTail?(game?.tail?.eliminated[p.id]?.place?`#${game.tail.eliminated[p.id].place}`:'#1'):p.score}</strong></div>)}</div>{ordered.length<8?<div className="score-footer">+ {8-ordered.length} ที่ว่างสำหรับเพื่อนของคุณ</div>:null}</div>
-          {isTail?<div className="rules-card"><div className="rules-icon">✦</div><h3>กติกาคำท้าย</h3><p>เล่นเป็นวง เริ่มจากพยัญชนะต้นที่กำหนด คำต่อไปต้องขึ้นต้นด้วยพยัญชนะของพยางค์ท้าย เช่น การกระทำ → ท (ทำ)</p><p>คำที่ใช้ต้องมีในพจนานุกรมเกมหรือคลังคำท้ายเพิ่มเติม ห้ามซ้ำกับคำใดที่ใช้ไปแล้ว</p><p>ส่งคำซ้ำหรือหมดเวลาจะถูกคัดออกทันที คนสุดท้ายชนะ ไม่มีคะแนนแบบโหมดปกติ</p></div>:<div className="rules-card"><div className="rules-icon">✦</div><h3>กติกาคะแนน</h3><div><span>คำถูกและไม่ซ้ำ</span><strong>+2</strong></div><div><span>คำถูกแต่ซ้ำ</span><strong>+1</strong></div><div><span>คำหายากที่ไม่ซ้ำ (เมื่อมีข้อมูลเพียงพอ)</span><strong>+1 ถึง +2</strong></div><div><span>คำผิดหมวด / ไม่อยู่ในคลัง / ว่าง</span><strong>0</strong></div><p>โบนัสคำหายากรวมสูงสุด +3 ต่อรอบ · หมวดและอักษรที่ข้อมูลไม่พอหรือไม่มีคำหายากยังเล่นตามคะแนนปกติ</p><p>แข่งครบจำนวนรอบที่ตั้งค่า ใครคะแนนรวมสูงสุดชนะ!</p></div>}
-          
+        <aside className="sidebar">
+          <Scoreboard players={ordered} me={me} ownerId={game.ownerId} phase={game.phase} isTail={isTail} tail={game.tail}/>
+          <RulesCard mode={game.settings.mode} onHelp={openHelp}/>
         </aside>
       </div>}
     </main>
-    <footer className="footer container"><span>คำไว — เกมคำไทยออนไลน์</span><span>3 โหมด · คลังคำท้ายแยกสำหรับคำที่ไม่เข้าหมวด · เล่นพร้อมเพื่อน</span></footer>
+    <footer className="footer container"><span>คำไว — เกมคำไทยออนไลน์</span><span>2–8 คน · 3 โหมด · สนุกด้วยกันได้ทุกที่</span></footer>
     {exitConfirm?<div className="custom-popup-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)closeCustomDialog();}}>
       <section className="custom-popup custom-popup-confirm" ref={dialogRef} role="alertdialog" aria-modal="true" aria-labelledby="exit-dialog-title" aria-describedby="exit-dialog-description">
-        <span className="custom-popup-kicker">CONFIRM EXIT</span>
+        <span className="custom-popup-kicker">กลับหน้าหลัก</span>
         <h2 id="exit-dialog-title">ออกจากเกมหรือไม่?</h2>
         <p id="exit-dialog-description">คุณจะออกจากห้องนี้ทันที หากเกมกำลังเล่นอยู่จะไม่สามารถตอบคำในรอบนี้ต่อได้</p>
         <div className="custom-popup-actions">
@@ -1090,10 +1078,10 @@ function App(){
     </div>:null}
     {activeChoice?<div className="custom-popup-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)closeCustomDialog();}}>
       <section className="custom-popup custom-popup-picker" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="settings-dialog-title">
-        <div className="custom-popup-title-row"><div><span className="custom-popup-kicker">GAME SETTINGS</span><h2 id="settings-dialog-title">เลือก{activeChoiceLabel}</h2></div>
+        <div className="custom-popup-title-row"><div><span className="custom-popup-kicker">กติกาของห้อง</span><h2 id="settings-dialog-title">เลือก{activeChoiceLabel}</h2></div>
           <button type="button" className="custom-popup-close" aria-label="ปิดตัวเลือก" onClick={closeCustomDialog}>×</button>
         </div>
-        <div className="custom-popup-options" role="group" aria-label={activeChoice.label}>
+        <div className="custom-popup-options" role="group" aria-label={activeChoiceLabel}>
           {activeChoice.options.map(value=><button key={value} type="button" data-initial-focus={value===draftSettings[activeChoice.field]?'':undefined}
             className={value===draftSettings[activeChoice.field]?'custom-popup-option selected':'custom-popup-option'}
             aria-pressed={value===draftSettings[activeChoice.field]}
@@ -1101,10 +1089,10 @@ function App(){
             <span>{value} {activeChoice.field==='categories'&&draftSettings.mode==='category'?'คำ':activeChoice.unit}</span><span className="option-check" aria-hidden="true">{value===draftSettings[activeChoice.field]?'✓':''}</span>
           </button>)}
         </div>
-        <p className="custom-popup-footnote">เปลี่ยนแล้วมีผลทันที ระบบจะบันทึกให้อัตโนมัติ</p>
+        <p className="custom-popup-footnote">{game?'เปลี่ยนแล้วบันทึกให้อัตโนมัติ ทุกคนในห้องจะเห็นค่าเดียวกัน':'เลือกกติกาให้พร้อม แล้วกดสร้างห้องเพื่อเริ่ม'}</p>
       </section>
     </div>:null}
-    {help?<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setHelp(false);}} role="presentation"><section className="help-modal" role="dialog" aria-modal="true" aria-label="วิธีเล่น"><button onClick={()=>setHelp(false)} className="modal-close" aria-label="ปิด">×</button><div className="eyebrow tiny">HOW TO PLAY</div><h2>วิธีเล่นคำไว</h2><ol><li>คนหนึ่งกดสร้างห้อง เลือกโหมด จำนวนรอบ จำนวนหมวดหรือคำ และเวลา ส่วนเพื่อนเปิดเกมเดียวกันแล้วเลือกห้องจากรายการ</li><li>เมื่อมีอย่างน้อย 2 คน เจ้าของห้องกดเริ่ม โหมดพยัญชนะจะสุ่มอักษรเดียวกับหลายหมวด ส่วนโหมดหมวดใหญ่จะสุ่มหนึ่งหมวดและพยัญชนะไม่ซ้ำกันหลายตัว</li><li>พิมพ์คำที่ขึ้นต้นตามอักษรในโจทย์และตรงหมวดของช่องนั้น ระบบตรวจและบันทึกให้ทันทีโดยไม่ต้องกดส่ง</li><li>คำถูกต้องตรงหมวดและพยัญชนะต้น ไม่ซ้ำได้ 2 คะแนน ซ้ำกับเพื่อนได้ 1 คะแนน; คำหายากที่ไม่ซ้ำอาจได้โบนัส +1 ถึง +2 หลังระบบมีข้อมูลเพียงพอ (รวมโบนัสไม่เกิน +3 ต่อรอบ)</li><li>แข่งขันตามจำนวนรอบที่เลือก รวมคะแนนทั้งหมดเพื่อหาผู้ชนะ</li><li>โหมดคำท้าย: นั่งเล่นตามวง คนแรกได้พยัญชนะหนึ่งตัวแล้วส่งคำที่มีในพจนานุกรม คนถัดไปใช้พยัญชนะของพยางค์ท้าย เช่น การกระทำ ส่ง ท คำซ้ำหรือหมดเวลาจะถูกคัดออกจนเหลือคนสุดท้าย</li></ol><p className="help-note">ระบบตรวจคำตรงหมวดและพยัญชนะต้นจากคลังคำที่ตรวจรับแล้ว คำจริงที่ยังไม่อยู่ในคลังจะไม่ได้คะแนนจนกว่าจะเพิ่มคำ กรุณาแจ้งผู้ดูแลเพื่อพิจารณาเพิ่ม</p><button className="primary-btn" onClick={()=>setHelp(false)}>เข้าใจแล้ว <span>✓</span></button></section></div>:null}
+    {help?<GameHelp initialMode={game?.settings.mode||draftSettings.mode} dialogRef={dialogRef} onClose={closeCustomDialog}/>:null}
   </div>;
 }
 createRoot(document.getElementById('root')!).render(<StrictMode><App/></StrictMode>);

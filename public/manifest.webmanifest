@@ -1,13 +1,13 @@
 {
   "name": "คำไว — เกมคำไทยออนไลน์",
   "short_name": "คำไว",
-  "description": "เกมแข่งตอบคำศัพท์ไทยกับเพื่อนแบบออนไลน์",
+  "description": "เกมคำไทยออนไลน์สำหรับเพื่อน 2–8 คน เลือกเล่นพยัญชนะ หมวดใหญ่ หรือคำท้าย",
   "lang": "th",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#121a2c",
-  "theme_color": "#131b31",
+  "background_color": "#f6f5f1",
+  "theme_color": "#f6f5f1",
   "icons": [
     {
       "src": "/icon-192.png",

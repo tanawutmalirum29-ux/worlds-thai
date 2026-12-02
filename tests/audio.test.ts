@@ -117,7 +117,7 @@ test('UI integrates sound, valid-answer cue, match-phase cues and countdown with
   assert.match(main, /previous\.remaining!==remaining/);
   assert.match(main, /audio\?\.countdown\(remaining\)/);
   assert.match(main, /audioRef\.current\?\.cue\('answer'\)/);
-  assert.match(css, /@media\(max-width:900px\)\{\.sound-button-text\{display:none\}/);
+  assert.match(css, /@media\s*\(max-width:\s*\d+px\)[\s\S]*\.sound-button-text\s*\{\s*display:\s*none/);
 });
 
 
@@ -138,10 +138,10 @@ test('urgent countdown is red, replays its punch once per tick, and respects red
   assert.match(main, /displayedRemaining<=5\?displayedRemaining:timeLabel\(displayedRemaining\)/);
   assert.match(main, /rushing\|\|displayedRemaining<=5\?'time-track critical-track'/);
   assert.match(main, /remaining>=1 && remaining<=5/);
-  assert.match(css, /\.time-box strong\.countdown-pulse\{/);
-  assert.match(css, /animation:khamwai-last-seconds/);
-  assert.match(css, /@keyframes khamwai-last-seconds/);
-  assert.match(css, /@media\(prefers-reduced-motion:reduce\)/);
+  const animation=css.match(/\.time-box\s*>?\s*strong\.countdown-pulse\s*\{[^}]*animation:\s*([\w-]+)/)?.[1];
+  assert.ok(animation, 'countdown pulse has an animation');
+  assert.ok(css.includes('@keyframes '+animation), 'animation keyframes exist');
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
 });
 
 test('click and countdown effects have enough gain to be audible on small speakers', () => {
