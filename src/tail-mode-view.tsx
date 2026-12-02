@@ -21,7 +21,7 @@ export function TailModeView({
 }:TailProps){
   const active=tail.order.find(p=>p.id===tail.currentId);
   const myTurn=tail.currentId===me && !tail.eliminated[me] && remaining>0;
-  const submit=(event:FormEvent<HTMLFormElement>)=>{event.preventDefault();if(myTurn&&!pending)onSubmit();};
+  const submit=(event:FormEvent<HTMLFormElement>)=>{event.preventDefault();if(myTurn&&!pending&&typed.trim())onSubmit();};
   return <section className="tail-mode" aria-label="เกมคำท้าย">
     <div className="challenge-banner tail-challenge">
       <div><div className="banner-label">พยัญชนะที่ต้องขึ้นต้น</div>
@@ -38,15 +38,15 @@ export function TailModeView({
     </div>
     <div className="tail-playing-card">
       <div className="tail-section-heading"><h2>โหมดคำท้าย</h2>
-        <p>เล่นเรียงตามเข็มนาฬิกา · คำซ้ำหรือหมดเวลาจะถูกคัดออก</p></div>
-      <div className="tail-circle" role="list" aria-label="ตำแหน่งผู้เล่นเป็นวงกลม">
+        <p>ต่อคำตามเข็มนาฬิกา · เหลืออยู่คนสุดท้ายเป็นผู้ชนะ</p></div>
+      <div className="tail-circle" role="group" aria-label="ตำแหน่งผู้เล่นเป็นวงกลม">
         <div className="tail-circle-center"><small>ตาปัจจุบัน</small>
           <b>{active?.name||'—'}</b><span>เริ่มด้วย {letter}</span></div>
         {tail.order.map((person,index)=>{
           const eliminated=tail.eliminated[person.id];
           const isActive=person.id===tail.currentId&&!eliminated;
           const angle=2*Math.PI*index/tail.order.length;
-          return <div key={person.id} role="listitem"
+          return <div key={person.id}
             style={{left:`${50+36*Math.sin(angle)}%`,top:`${50-36*Math.cos(angle)}%`}}
             className={`tail-seat ${isActive?'tail-seat-active':''} ${eliminated?'tail-seat-out':''} ${person.id===me?'tail-seat-you':''}`}>
             <span className="tail-seat-avatar">{person.name.charAt(0)}</span>
@@ -59,15 +59,17 @@ export function TailModeView({
         <label htmlFor="tail-word">{myTurn?'ตาของคุณ · พิมพ์คำแล้วกดส่ง':tail.eliminated[me]?'คุณถูกคัดออกแล้ว · ชมเกมต่อได้':'รอผู้เล่นคนปัจจุบันตอบ'}</label>
         <div className="tail-answer-row">
           <input id="tail-word" value={typed} maxLength={48} autoComplete="off" autoCorrect="off" spellCheck={false}
-            disabled={!myTurn||pending} onChange={e=>onTyped(e.target.value)}
+            disabled={!myTurn||pending} onChange={e=>onTyped(e.target.value)} enterKeyHint="send"
+            aria-describedby="tail-word-feedback" aria-invalid={Boolean(feedback)}
+            onKeyDown={event=>{if(event.key==='Enter'&&event.nativeEvent.isComposing)event.preventDefault();}}
             placeholder={myTurn?`คำขึ้นต้นด้วย ${letter}...`:'รอตาของคุณ'}/>
           <button type="submit" className="primary-btn" disabled={!myTurn||!typed.trim()||pending}>
             {pending?'กำลังส่ง':'ส่งคำ'}
           </button>
         </div>
-        {feedback?<p className="tail-feedback tail-feedback-error" role="alert">{feedback}</p>:
-         myTurn?<p className={hintValid?'tail-feedback tail-feedback-ok':'tail-feedback'} role="status">{hint||'คำต้องมีในพจนานุกรมเกม'}</p>:
-         <p className="tail-feedback">คำที่ถูกต้องจะส่งพยัญชนะของพยางค์สุดท้ายให้คนถัดไป</p>}
+        {feedback?<p id="tail-word-feedback" className="tail-feedback tail-feedback-error" role="alert">{feedback}</p>:
+         myTurn?<p id="tail-word-feedback" className={hintValid?'tail-feedback tail-feedback-ok':'tail-feedback'} role="status">{hint||'ใช้คำที่มีในคลังเกม แล้วกดส่งก่อนหมดเวลา'}</p>:
+         <p id="tail-word-feedback" className="tail-feedback">ใช้พยัญชนะต้นของพยางค์ท้ายต่อคำให้คนถัดไป</p>}
       </form>
       <div className="tail-history"><h3>คำที่เล่นไปแล้ว</h3>
         {!tail.moves.length?<p>ยังไม่มีคำที่ส่ง</p>:
@@ -84,7 +86,7 @@ export function TailModeView({
 export function TailFinalView({tail,ordered,me}:{tail:TailViewState;ordered:{id:string;name:string;score:number}[];me:string}){
   return <section className="final-view tail-final-view" aria-label="ผลการแข่งขันคำท้าย">
     <div className="final-crown">♛</div>
-    <p className="results-round">WORD CHAIN COMPLETE</p>
+    <p className="results-round">จบวงคำท้าย</p>
     <h2>{ordered[0]?.name||'ไม่มีผู้ชนะ'} ชนะโหมดคำท้าย!</h2>
     <p>เรียงอันดับจากคนที่อยู่รอดนานที่สุด · ทุกคนกดเล่นอีกครั้งเพื่อกลับห้องเดิม</p>
     <div className="final-podium">{ordered.map((p,index)=><div className="final-player" key={p.id}>

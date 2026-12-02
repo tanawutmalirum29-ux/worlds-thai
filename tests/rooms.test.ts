@@ -14,7 +14,8 @@ test('join flow displays public room list and does not require links or codes',(
   assert.match(ui,/api\.queries\.listRooms\(/);
   assert.match(ui,/setInterval\(\(\)=>void refreshRooms\(\),3000\)/);
   assert.match(ui,/onClick=\{\(\)=>void join\(room\.roomId\)\}/);
-  assert.match(ui,/ห้องที่เปิดอยู่/);
+  assert.match(ui,/className="public-room-heading"/);
+  assert.match(ui,/rooms.length/);
   assert.doesNotMatch(ui,/parseInviteUrl|ลิงก์เชิญ|invitation-link|\?match=|onClick=\{share\}/);
 });
 
@@ -35,40 +36,30 @@ test('game UI autosaves drafts and has no submit control',()=>{
   assert.doesNotMatch(source,/ส่งคำตอบแล้ว ✓|ต้องส่งก่อนหมดเวลา/);
 });
 
-test('special-category hints render directly below each answer category title, not near the round letter',()=>{
+test('prefix guidance stays with its answer category and does not expose invented answers',()=>{
   const source=readFileSync(new URL('../src/main.tsx',import.meta.url),'utf8');
-  const styles=readFileSync(new URL('../src/style.css',import.meta.url),'utf8');
   const header=source.slice(source.indexOf('className="answer-head"'),source.indexOf('className="answer-list"'));
-  const answerRows=source.slice(source.indexOf('className="answer-list"'),source.indexOf('className="auto-save-status'));
-  assert.doesNotMatch(header,/ขนมจรวดสายรุ้ง|ต้นประกายเมฆ|answer-category-hint/);
+  const answerRows=source.slice(source.indexOf('className="answer-list"'),source.indexOf('className="masked-answer-panel"'));
+  assert.doesNotMatch(header,/answer-category-hint/);
   assert.match(answerRows,/className="answer-category"/);
   assert.match(answerRows,/className="answer-text"/);
-  assert.match(answerRows,/game\.topicCategory==='dessert'/);
-  assert.match(answerRows,/game\.topicCategory==='tree'/);
-  assert.match(answerRows,/ขนมจรวดสายรุ้ง/);
-  assert.match(answerRows,/ต้นประกายเมฆ/);
+  assert.match(answerRows,/className="answer-category-hint"/);
+  assert.match(answerRows,/CATEGORY_PREFIX_HINTS\[category\]/);
+  assert.match(answerRows,/!game\.topicCategory\|\|index===0/);
+  assert.match(answerRows,/ไม่นับ/);
+  assert.match(answerRows,/เฉพาะเจาะจง/);
   assert.match(answerRows,/className="answer-input-wrap"/);
-  assert.match(styles,/\.answer-item-with-hint\{/);
-  assert.match(styles,/grid-template-areas:"symbol category check" "input input input"/);
-  assert.match(styles,/\.answer-hint-note/);
+  assert.doesNotMatch(answerRows,/ตัวอย่างสมมติ|ขนมจรวดสายรุ้ง|ต้นประกายเมฆ/);
 });
 
-test('flower bird insect fish prefix hints are directly beneath the playable category',()=>{
-  const ui=readFileSync(new URL('../src/main.tsx',import.meta.url),'utf8');
-  const start=ui.indexOf('className="answer-list"');
-  const section=ui.slice(start,ui.indexOf('className="auto-save-status',start));
-  const header=ui.slice(ui.indexOf('className="answer-head"'),start);
-  for(const [category,fake] of [
-    ['flower','ดอกเมฆอมยิ้ม'],['bird','นกจักรวาลอมยิ้ม'],
-    ['insect','แมลงรุ้งติดจรวด'],['fish','ปลาประกายสายรุ้งวิเศษ']
+test('optional prefix guidance covers all seven special categories',()=>{
+  const source=readFileSync(new URL('../src/main.tsx',import.meta.url),'utf8');
+  for(const [category,prefix] of [
+    ['dessert','ขนม'],['tree','ต้น'],['flower','ดอก'],['bird','นก'],
+    ['insect','แมลง'],['fish','ปลา'],['vegetable','ผัก']
   ]){
-    assert.ok(ui.includes(category+":{prefix:"),category+' tip config');
-    assert.ok(ui.includes(fake),fake);
-    assert.ok(!header.includes(fake),'not displayed below current round letter');
+    assert.ok(source.includes(category+":{prefix:'"+prefix+"'"),category+' prefix guidance');
   }
-  assert.match(section,/CATEGORY_PREFIX_HINTS\[category\]/);
-  assert.match(section,/className="answer-category-hint"/);
-  assert.match(section,/!game\.topicCategory\|\|index===0/);
 });
 
 test('live answer feedback distinguishes banned labels from unknown words',()=>{
@@ -80,15 +71,4 @@ test('live answer feedback distinguishes banned labels from unknown words',()=>{
   assert.doesNotMatch(ui,/state==='wrong-letter'\?'ตัวอักษรต้นไม่ตรง'/);
   assert.match(styles,/\.feedback-forbidden/);
   assert.match(styles,/\.feedback-prefix-not-counted/);
-});
-
-test('vegetable prefix has an invented example beneath its own answer category',()=>{
-  const ui=readFileSync(new URL('../src/main.tsx',import.meta.url),'utf8');
-  const head=ui.slice(ui.indexOf('className="answer-head"'),ui.indexOf('className="answer-list"'));
-  const answers=ui.slice(ui.indexOf('className="answer-list"'),ui.indexOf('className="auto-save-status'));
-  assert.ok(ui.includes("vegetable:{prefix:'ผัก',example:'ผักจรวดนุ่มนิ่ม'"));
-  assert.ok(!head.includes('ผักจรวดนุ่มนิ่ม'));
-  assert.match(answers,/CATEGORY_PREFIX_HINTS\[category\]/);
-  assert.match(answers,/className="answer-category-hint"/);
-  assert.match(answers,/!game\.topicCategory\|\|index===0/);
 });
