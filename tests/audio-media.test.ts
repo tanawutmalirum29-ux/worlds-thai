@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { synthesizeMusicWav, synthesizeTestWav, synthesizeClickWav } from '../src/audio-media.ts';
 
+import { getMusicPcm, MUSIC_DURATION, MUSIC_SAMPLE_RATE } from '../src/music-score.ts';
+
 const main = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8');
 const audio = readFileSync(new URL('../src/audio.ts', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
@@ -25,8 +27,30 @@ async function inspectWav(blob: Blob, expectedSeconds: number) {
   assert.ok(samples.some(v => Math.abs(v) > 5000), 'WAV should have audible nonzero PCM samples');
 }
 
-test('background soundtrack is a real, audible 8-second WAV', async () => {
-  await inspectWav(synthesizeMusicWav(), 8);
+test('background soundtrack is a real, audible 32-bar WAV', async () => {
+  await inspectWav(synthesizeMusicWav(), MUSIC_DURATION);
+  assert.equal(MUSIC_DURATION, 71.68);
+});
+
+test('cyclic soundtrack has continuous, audible head and tail and no clipping', async () => {
+  const pcm = getMusicPcm();
+  const samples = new Int16Array(await synthesizeMusicWav().arrayBuffer(), 44);
+  assert.equal(samples.length, pcm.length);
+  assert.equal(pcm.length, Math.round(MUSIC_DURATION * MUSIC_SAMPLE_RATE));
+  const edge = Math.round(MUSIC_SAMPLE_RATE * .10);
+  function rms(start: number, end: number): number {
+    let sum = 0;
+    for (let i = start; i < end; i++) sum += pcm[i] * pcm[i];
+    return Math.sqrt(sum / (end - start));
+  }
+  assert.ok(rms(0, edge) > .025, 'head does not fade to silence');
+  assert.ok(rms(pcm.length-edge, pcm.length) > .025, 'tail does not fade to silence');
+  assert.ok(Math.abs(pcm[0] - pcm[pcm.length-1]) < .05, 'seam has no large sample jump');
+  assert.ok(Math.abs(samples[0]-samples[samples.length-1]) < 1639, 'PCM media seam matches');
+  assert.ok(pcm.every(v => Number.isFinite(v) && Math.abs(v) < .95));
+  const section = pcm.length/4;
+  assert.ok(pcm.subarray(0, section).some((v,i) => Math.abs(v-pcm[i+section]) > .02), 'sections are not exact repeats');
+  assert.equal(getMusicPcm(), pcm, 'score is generated only once');
 });
 
 test('direct sound test synthesizes three bright PCM beeps', async () => {
@@ -37,7 +61,9 @@ test('click fallback produces an audible 120ms WAV', async () => {
   await inspectWav(synthesizeClickWav(), 0.12);
 });
 
-test('music tries HTMLMediaElement on user gesture and falls back to oscillators', () => {
+test('music loops a native buffer, retains gesture-bound media and oscillator fallbacks', () => {
+  assert.match(audio, /source\.loop = true/);
+  assert.match(audio, /source\.loopEnd = buffer\.duration/);
   assert.match(audio, /new Audio\(this\.musicUrl\)/);
   assert.match(audio, /this\.media\.play\(\)/);
   assert.match(audio, /this\.startSynthMusic\(\)/);
