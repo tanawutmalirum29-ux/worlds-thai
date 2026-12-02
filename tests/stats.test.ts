@@ -1,3 +1,4 @@
+import { readyAll } from './helpers/game-ready.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -11,6 +12,7 @@ test('small 2/1 scoring and one-time round word deltas',()=>{
   const game=newMatch('room-aabbccddeeff00112233',now);
   applyAction(game,'create','host',now,'Host');
   applyAction(game,'join','guest',now,'Guest');
+  readyAll(game,now+1000);
   applyAction(game,'start','host',now+1000);
   game.letter='ส';game.categories=['animal','food','sport'];
   applyAction(game,'submit','host',now+2000,'',{animal:'เสือ',food:'ส้มตำ',sport:'not-real'});
@@ -71,6 +73,7 @@ test('new stats exclude rude answers while retaining valid dessert scoring',()=>
   const game=newMatch('room-abcdefabcdefabcdefab',now);
   applyAction(game,'create','host',now,'Host');
   applyAction(game,'join','guest',now,'Guest');
+  readyAll(game,now+1000);
   applyAction(game,'start','host',now+1000);
   game.letter='ข';game.categories=['dessert'];
   applyAction(game,'draft','host',now+2000,'',{dessert:'ไข่หงส์'});
@@ -110,6 +113,7 @@ test('tree prefix variants share the exact same usage-statistic key',()=>{
   const m=newMatch('room-abcabcabcabcabcabcab',now);
   applyAction(m,'create','host',now,'Host');
   applyAction(m,'join','guest',now,'Guest');
+  readyAll(m,now+1000);
   applyAction(m,'start','host',now+1000);
   m.letter='ม';m.categories=['tree'];
   applyAction(m,'draft','host',now+2000,'',{tree:'มะม่วง'});
@@ -135,6 +139,7 @@ test('stat deltas and CSV share the same word across prefixed fish answers',()=>
   const m=newMatch('room-testfish000000000000',now);
   applyAction(m,'create','host',now,'Host');
   applyAction(m,'join','guest',now,'Guest');
+  readyAll(m,now+1000);
   applyAction(m,'start','host',now+1000);
   m.letter='ด';m.categories=['fish'];
   applyAction(m,'draft','host',now+2000,'',{fish:'ดุก'});
@@ -163,6 +168,7 @@ test('vegetable prefixed answers share a single usage stat and historical CSV ro
   const m=newMatch('room-vegetable-prefix-001',now);
   applyAction(m,'create','host',now,'Host');
   applyAction(m,'join','guest',now,'Guest');
+  readyAll(m,now+1000);
   applyAction(m,'start','host',now+1000);
   m.letter='บ';m.categories=['vegetable'];
   applyAction(m,'draft','host',now+2000,'',{vegetable:'บุ้ง'});

@@ -5,9 +5,12 @@ import { test } from 'node:test';
 const source=readFileSync(new URL('../src/main.tsx',import.meta.url),'utf8');
 const css=readFileSync(new URL('../src/style.css',import.meta.url),'utf8');
 
-test('waiting room shows distinct owner and guest headings',()=>{
-  assert.match(source,/isOwner\?'[^']+':'รอเจ้าของห้องเริ่มเกม'/);
-  assert.match(source,/เจ้าของห้อง/);
+test('waiting room teaches everyone the rules and restricts settings and start to the owner',()=>{
+  assert.match(source,/<GameTutorial mode=\{tutorialMode\}/);
+  assert.match(source,/isOwner\?<details className="lobby-room-settings"/);
+  assert.match(source,/<p className="lobby-host-caption">เจ้าของห้อง:/);
+  assert.match(source,/isOwner\?<button[^>]+disabled=\{working\|\|!everyoneReady\}/);
+  assert.match(source,/พร้อมแล้ว รอเจ้าของห้อง/);
 });
 
 test('exit only leaves the game after custom confirmation',()=>{
@@ -22,7 +25,8 @@ test('both room screens use the same CSS selection popup, not OS select',()=>{
   assert.equal((source.match(/\{settingsControls\}/g)||[]).length,2);
   assert.doesNotMatch(source,/<select\b/);
   assert.match(source,/SETTINGS_CHOICES\.filter/);
-  assert.match(source,/draftSettings\.mode!=='tail'\|\|choice\.field==='seconds'/);
+  assert.match(source,/if\(draftSettings\.mode==='tail'\)return choice\.field==='seconds'/);
+  assert.match(source,/if\(choice\.field==='categories'\)return !draftSettings\.mode\|\|draftSettings\.mode==='letter'\|\|draftSettings\.mode==='category'/);
   assert.match(source,/activeChoice\.options\.map/);
   assert.match(source,/aria-pressed=\{value===draftSettings\[activeChoice.field\]\}/);
   assert.match(source,/updateRoomSetting\(activeChoice.field,value\)/);

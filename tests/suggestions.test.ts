@@ -1,3 +1,4 @@
+import { readyAll } from './helpers/game-ready.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {newMatch,applyAction,advance} from '../amplify/functions/game/logic.ts';
@@ -7,6 +8,7 @@ function round(answer1:string,answer2:string,letter='ข'){
   const game=newMatch('room-abcdefghijklmnopqrst',now);
   applyAction(game,'create','host',now,'Host');
   applyAction(game,'join','guest',now,'Guest');
+  readyAll(game,now+1000);
   applyAction(game,'start','host',now+1000);
   game.letter=letter;game.categories=['dessert'];
   applyAction(game,'draft','host',now+2000,'',{dessert:answer1});

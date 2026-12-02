@@ -1,4 +1,5 @@
-import { canonicalAnswer, validRoundAnswer, roundCategory, roundLetter, type Match } from './logic.ts';
+import { canonicalAnswer, validRoundAnswer, roundCategory, roundLetter, gameMode, type Match } from './logic.ts';
+import {isPartyMode} from './party-types.ts';
 
 /** Only accepted words are counted, with no player identifiers or raw invalid answers. */
 export type WordUsage = {
@@ -6,6 +7,7 @@ export type WordUsage = {
 };
 /** Produce one combined delta per word when (and only when) a round first enters review. */
 export function roundWordDeltas(before:Match|null, after:Match):WordUsage[] {
+  if(isPartyMode(gameMode(after.settings))||gameMode(after.settings)==='tail')return [];
   if(!before || before.phase!=='playing' || after.phase!=='review' ||
      after.history.length!==before.history.length+1)return [];
   const completed=after.history.at(-1);

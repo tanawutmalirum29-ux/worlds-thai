@@ -3,6 +3,8 @@ import { NEIGHBOR_PROVINCE_ALIASES } from './neighbor-provinces.ts';
 import { JOB_CANONICAL_ALIASES } from './additional-jobs.ts';
 import { TAIL_EXTRA_WORDS, TAIL_END_OVERRIDES } from './tail-extra-words.ts';
 import { isInappropriateLanguage, isBlockedStandaloneAnswer, nicknameValidationMessage } from './moderation.ts';
+import { applyPartyAction, isPartyMode, partyRoundDue, partySnapshot, scorePartyRound, startPartyRound } from './party-modes.ts';
+import type { PartyMode, PartyResult, PartyState } from './party-types.ts';
 
 const CATEGORY_LABELS = [
   ['animal', 'สัตว์'], ['sport', 'กีฬา'], ['job', 'อาชีพ'], ['verb', 'คำกริยา'],
@@ -141,9 +143,9 @@ const acceptedWords = new Map<string,Set<string>>(
 );
 export const MAX_PLAYERS = 8;
 export const DEFAULT_SETTINGS = { rounds: 3, categories: 5, seconds: 40 } as const;
-export type GameMode = 'letter' | 'category' | 'tail';
+export type GameMode = 'letter' | 'category' | 'tail' | PartyMode;
 export type GameSettings = { rounds: number; categories: number; seconds: number; mode?: GameMode };
-export function gameMode(settings: GameSettings): GameMode { return settings.mode === 'category' || settings.mode === 'tail' ? settings.mode : 'letter'; }
+export function gameMode(settings: GameSettings): GameMode { return settings.mode === 'category' || settings.mode === 'tail' || isPartyMode(settings.mode) ? settings.mode : 'letter'; }
 /** Category mode stores a different consonant as each answer slot; classic mode stores categories. */
 export function roundCategory(slot:string,topicCategory?:string):string {return topicCategory || slot;}
 export function roundLetter(letter:string,slot:string,topicCategory?:string):string {return topicCategory ? slot : letter;}
@@ -295,7 +297,7 @@ export const ROUNDS = DEFAULT_SETTINGS.rounds;
 export type Phase = 'lobby' | 'playing' | 'review' | 'final';
 export type Player = { id: string; name: string; score: number; lastSeen: number };
 export type RoundEntry = { id: string; name: string; answers: Record<string,string>; points: number; perCategory: Record<string,number>; rarityBonus?: Record<string,number> };
-export type History = { round: number; letter: string; categories: string[]; entries: RoundEntry[]; topicCategory?:string };
+export type History = { round: number; letter: string; categories: string[]; entries: RoundEntry[]; topicCategory?:string; party?:PartyResult };
 export type TailEliminationReason = 'timeout' | 'repeat' | 'left';
 export type TailMove = {
   playerId:string; name:string; turn:number; letter:string; word?:string;
@@ -314,6 +316,11 @@ export type Match = {
   previousLetters: string[]; previousCategories: string[]; ttl: number;
   /** Word-chain elimination lives outside classic rounds and category scoring. */
   tail?:TailMatch;
+  /** Party state includes private detective and per-player data; project before returning. */
+  party?:PartyState;
+  /** Acknowledgements are bound to both the effective settings and their revision. */
+  tutorialRevision?:number;
+  tutorialReady?:Record<string,string>;
   /** Current round's SERVER-ONLY daily rarity snapshot; never returned during play. */
   rarityBonuses?: Record<string, Record<string, number>>;
   /** Votes are keyed by server-issued Cognito guest identity, never tab-specific identifiers. */
@@ -326,7 +333,7 @@ export function newMatch(id: string, now: number): Match {
   return { id, version: 0, phase: 'lobby', players: [], ownerId: '', createdAt: now, settings: { ...DEFAULT_SETTINGS },
     round: 0, letter: '', categories: [], deadline: 0, countdown: 0,
     submissions: {}, history: [], previousLetters: [], previousCategories: [],
-    skipVotes:{}, rematchVotes:{},
+    skipVotes:{}, rematchVotes:{}, tutorialRevision:0, tutorialReady:{},
     ttl: Math.floor(now / 1000) + 86400 };
 }
 export function validateSettings(raw: unknown): GameSettings {
@@ -339,11 +346,29 @@ export function validateSettings(raw: unknown): GameSettings {
     || (rounds as number) < 1 || (rounds as number) > 10
     || (categories as number) < 3 || (categories as number) > 8
     || (seconds as number) < 20 || (seconds as number) > 120
-    || (mode !== undefined && mode !== 'letter' && mode !== 'category' && mode !== 'tail')) {
+    || (mode !== undefined && mode !== 'letter' && mode !== 'category' && mode !== 'tail' && !isPartyMode(mode))) {
     throw new Error('ตั้งค่าไม่ถูกต้อง: รอบ 1–10 หมวด 3–8 เวลา 20–120 วินาที');
   }
   return { rounds: rounds as number, categories: categories as number, seconds: seconds as number,
     ...(mode !== undefined ? {mode:mode as GameMode} : {}) };
+}
+/** Stable across equivalent omitted/default modes, but changes after every real setting edit. */
+export function settingsTutorialKey(settings:GameSettings,revision=0):string {
+  const value=validateSettings(settings);
+  return ['tutorial-v1',revision,gameMode(value),value.rounds,value.categories,value.seconds].join(':');
+}
+export function tutorialKey(match:Pick<Match,'settings'|'tutorialRevision'>):string {
+  return settingsTutorialKey(match.settings,match.tutorialRevision||0);
+}
+function sameSettings(a:GameSettings,b:GameSettings):boolean {
+  return settingsTutorialKey(a)===settingsTutorialKey(b);
+}
+function updateSettings(match:Match,value:GameSettings):void {
+  if(!sameSettings(match.settings,value)){
+    match.tutorialRevision=(match.tutorialRevision||0)+1;
+    match.tutorialReady={};
+  }
+  match.settings=value;
 }
 export function normalizeAnswer(value: unknown): string {
   if (typeof value !== 'string') return '';
@@ -362,6 +387,13 @@ export function validAnswer(value: string, letter: string, category: string): bo
     && wordInitialForCategory(answer,category) === letter
     && eligibleCategories(letter).includes(category)
     && (acceptedWords.get(category)?.has(canonicalAnswer(answer,category)) ?? false);
+}
+/** Reviewed category membership without the classic round's initial-letter restriction. */
+export function validCategoryWord(value:string,category:string):boolean {
+  const answer=normalizeAnswer(value).toLocaleLowerCase('th');
+  const canonical=canonicalAnswer(answer,category);
+  return Boolean(answer&&canonical) && !isInappropriateLanguage(answer) &&
+    !isBlockedStandaloneAnswer(answer) && (acceptedWords.get(category)?.has(canonical)??false);
 }
 export function cleanAnswers(value: unknown, categories: string[]): Record<string,string> {
   const input = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string,unknown> : {};
@@ -476,11 +508,12 @@ function resetToLobby(match:Match) {
   match.phase='lobby';match.round=0;match.letter='';match.categories=[];match.topicCategory=undefined;match.deadline=0;
   match.submissions={};match.history=[];match.previousLetters=[];match.previousCategories=[];
   match.rarityBonuses={};match.skipVotes={};match.rematchVotes={};match.timeRush=undefined;match.tail=undefined;
+  match.party=undefined;match.tutorialReady={};match.tutorialRevision=(match.tutorialRevision||0)+1;
   for(const p of match.players)p.score=0;
 }
 function pruneVotes(match:Match) {
   const active=new Set(match.players.map(p=>p.id));
-  for(const votes of [match.skipVotes,match.rematchVotes]) {
+  for(const votes of [match.skipVotes,match.rematchVotes,match.tutorialReady]) {
     if(!votes)continue;
     for(const id of Object.keys(votes))if(!active.has(id))delete votes[id];
   }
@@ -498,7 +531,7 @@ export function advance(match: Match, now: number, random = Math.random): Match 
   // Membership changes are reflected in quorum, without trusting client counts.
   if(match.phase==='final' && match.players.length &&
     match.players.every(p=>match.rematchVotes?.[p.id]))resetToLobby(match);
-  if(match.phase==='playing' && !match.timeRush && match.players.length &&
+  if(match.phase==='playing' && !isPartyMode(gameMode(match.settings)) && gameMode(match.settings)!=='tail' && !match.timeRush && match.players.length &&
     match.players.every(p=>match.skipVotes?.[p.id]) && now<match.deadline) {
     const from=Math.ceil((match.deadline-now)/1000);
     if(from>7) {
@@ -512,6 +545,29 @@ export function advance(match: Match, now: number, random = Math.random): Match 
   }
   if (!match.players.some(player => player.id === match.ownerId)) {
     match.ownerId = match.players[0]?.id || '';
+  }
+  if(isPartyMode(gameMode(match.settings))){
+    if(match.phase==='playing' && partyRoundDue(match,now)){
+      const {entries,result}=scorePartyRound(match);
+      for(const entry of entries){
+        const player=match.players.find(person=>person.id===entry.id);
+        if(player)player.score+=entry.points;
+      }
+      match.party!.result=result;
+      match.history.push({round:match.round,letter:match.letter,categories:[...match.categories],entries,party:result});
+      match.phase='review';match.deadline=now+REVIEW_SECONDS*1000;
+      match.skipVotes={};match.timeRush=undefined;
+    }else if(match.phase==='review' && now>=match.deadline){
+      if(match.round>=match.settings.rounds || match.players.length<2){
+        match.phase='final';match.deadline=0;match.rematchVotes={};
+      }else{
+        match.round++;match.phase='playing';match.submissions={};match.rarityBonuses={};
+        match.skipVotes={};match.timeRush=undefined;
+        startPartyRound(match,now,random);
+      }
+    }
+    match.ttl=Math.floor(now/1000)+86400;
+    return match;
   }
   if(gameMode(match.settings)==='tail'){
     tailAdvance(match,now);
@@ -547,11 +603,14 @@ export function advance(match: Match, now: number, random = Math.random): Match 
   match.ttl=Math.floor(now/1000)+86400;
   return match;
 }
-export function snapshot(match: Match) {
+export function snapshot(match: Match,viewerId?:string) {
   return {
     roomId:match.id, phase:match.phase, round:match.round, letter:match.letter, topicCategory:match.topicCategory,
     categories:match.categories, deadline:match.deadline, countdown:match.countdown,
     ownerId:match.ownerId, settings:match.settings,
+    tutorialKey:tutorialKey(match),
+    readyPlayerIds:match.phase==='lobby'?match.players.filter(player=>match.tutorialReady?.[player.id]===tutorialKey(match)).map(player=>player.id):[],
+    party:partySnapshot(match,viewerId),
     tail:match.tail ? {...match.tail,moves:match.tail.moves.slice(-30)} : undefined,
     players:match.players.map(({id,name,score})=>({id,name,score})),
     submitted:match.phase==='playing' ? Object.keys(match.submissions) : [],
@@ -603,23 +662,41 @@ export function applyAction(
     match.players=match.players.filter(p=>p.id!==userId);
     if (match.ownerId===userId) match.ownerId=match.players[0]?.id || '';
     delete match.submissions[userId];
+    if(match.tutorialReady)delete match.tutorialReady[userId];
   } else {
     if (!player) throw new Error('NOT_JOINED');
     player.lastSeen=now;
     if (action==='settings') {
       if (match.ownerId!==userId) throw new Error('เฉพาะเจ้าของห้องเท่านั้นที่ตั้งค่าได้');
       if (match.phase!=='lobby') throw new Error('เปลี่ยนค่าได้เฉพาะก่อนเริ่มเกม');
-      match.settings=validateSettings(rawSettings);
+      updateSettings(match,validateSettings(rawSettings));
+    } else if(action==='ready'){
+      if(match.phase!=='lobby')throw new Error('ยืนยันความพร้อมได้เฉพาะก่อนเริ่มเกม');
+      const data=answers&&typeof answers==='object'&&!Array.isArray(answers)?answers as Record<string,unknown>:{};
+      if(rawSettings===undefined || !sameSettings(match.settings,validateSettings(rawSettings)) || data.__tutorial!==tutorialKey(match))
+        throw new Error('การตั้งค่าห้องเปลี่ยนแล้ว กรุณาอ่านวิธีเล่นและยืนยันอีกครั้ง');
+      match.tutorialReady??={};match.tutorialReady[userId]=tutorialKey(match);
+    } else if(action==='unready'){
+      if(match.phase!=='lobby')throw new Error('เปลี่ยนความพร้อมได้เฉพาะก่อนเริ่มเกม');
+      const data=answers&&typeof answers==='object'&&!Array.isArray(answers)?answers as Record<string,unknown>:{};
+      if(data.__tutorial!==undefined&&data.__tutorial!==tutorialKey(match))throw new Error('การตั้งค่าห้องเปลี่ยนแล้ว');
+      if(match.tutorialReady)delete match.tutorialReady[userId];
     } else if (action==='start') {
       if (match.ownerId!==userId) throw new Error('เฉพาะเจ้าของห้องเท่านั้นที่เริ่มเกมได้');
       if (match.phase!=='lobby') throw new Error('เกมเริ่มไปแล้ว');
       if (match.players.length<2) throw new Error('ต้องมีผู้เล่นอย่างน้อย 2 คน');
-      // Starting commits the settings in the same authorized mutation.
-      if (rawSettings!==undefined) match.settings=validateSettings(rawSettings);
+      // A start cannot replace the exact rules that every player acknowledged.
+      if(rawSettings!==undefined && !sameSettings(match.settings,validateSettings(rawSettings)))
+        throw new Error('การตั้งค่าเปลี่ยนแล้ว ต้องให้ทุกคนอ่านวิธีเล่นและยืนยันใหม่');
+      if(!match.players.every(person=>match.tutorialReady?.[person.id]===tutorialKey(match)))
+        throw new Error('รอให้ผู้เล่นทุกคนอ่านวิธีเล่นและกดพร้อมก่อนเริ่มเกม');
       match.round=1;
       match.history=[];match.submissions={};match.previousLetters=[];match.previousCategories=[];
       match.skipVotes={};match.rematchVotes={};match.timeRush=undefined;
-      if(gameMode(match.settings)==='tail'){
+      match.party=undefined;
+      if(isPartyMode(gameMode(match.settings))){
+        startPartyRound(match,now);
+      }else if(gameMode(match.settings)==='tail'){
         match.letter=chooseTailStartLetter();
         match.categories=[];match.topicCategory=undefined;
         match.tail={
@@ -641,6 +718,7 @@ export function applyAction(
       match.rematchVotes[userId]=true;
     } else if (action==='skip') {
       if(gameMode(match.settings)==='tail')throw new Error('โหมดคำท้ายไม่มีระบบข้ามเวลา');
+      if(isPartyMode(gameMode(match.settings)))throw new Error('โหมดนี้เล่นตามเวลาที่กำหนด ไม่มีระบบข้ามเวลา');
       if(match.phase!=='playing')throw new Error('ข้ามเวลาได้ระหว่างตอบคำเท่านั้น');
       if(match.timeRush||match.deadline-now<=5000)throw new Error('เหลือเวลาไม่เกิน 5 วินาทีแล้ว');
       match.skipVotes??={};
@@ -651,6 +729,8 @@ export function applyAction(
       if (match.phase!=='final') throw new Error('เกมยังไม่จบ');
       match.rematchVotes??={};
       match.rematchVotes[userId]=true;
+    } else if(['party-draft','challenge-target','detective-clue','detective-guess'].includes(action)){
+      applyPartyAction(match,action,userId,now,answers);
     } else if(action==='tail-submit'){
       if(gameMode(match.settings)!=='tail'||match.phase!=='playing'||!match.tail)
         throw new Error('ไม่อยู่ในโหมดคำท้าย');
@@ -658,6 +738,7 @@ export function applyAction(
       if(now>=match.deadline)throw new Error('หมดเวลาของตานี้แล้ว');
       const data=answers && typeof answers==='object' && !Array.isArray(answers)
         ? answers as Record<string,unknown> : {};
+      if(data.__round!==undefined && String(data.__round)!==String(match.round))throw new Error('ตานี้เปลี่ยนไปแล้ว');
       const word=normalizeAnswer(data.word);
       const canonical=canonicalTailWord(word);
       // Repeating ANY previous played word loses immediately, even if another
@@ -688,9 +769,12 @@ export function applyAction(
       }
     } else if (action==='draft' || action==='submit') {
       if(gameMode(match.settings)==='tail')throw new Error('ใช้ปุ่มส่งคำในโหมดคำท้าย');
+      if(isPartyMode(gameMode(match.settings)))throw new Error('ใช้คำสั่งส่งคำตอบของโหมดปาร์ตี้');
       // The most recent server-saved input is scored at the deadline.
       // A previous draft is fully replaced so clearing text also removes it.
       if (match.phase!=='playing' || now>=match.deadline) throw new Error('หมดเวลาบันทึกคำตอบแล้ว');
+      const data=answers&&typeof answers==='object'&&!Array.isArray(answers)?answers as Record<string,unknown>:{};
+      if(data.__round!==undefined && String(data.__round)!==String(match.round))throw new Error('รอบนี้เปลี่ยนไปแล้ว');
       match.submissions[userId]=cleanAnswers(answers,match.categories);
     } else if (action!=='pulse') {
       throw new Error('UNKNOWN_ACTION');

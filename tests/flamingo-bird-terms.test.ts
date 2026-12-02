@@ -1,3 +1,4 @@
+import { readyAll } from './helpers/game-ready.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FAMILIAR_BIRD_TERMS } from '../amplify/functions/game/familiar-bird-terms.ts';
@@ -67,6 +68,7 @@ test('mixed flamingo spellings share round score and aggregated word statistics'
   const game=newMatch('room-aabbccddeeff00112233',now);
   applyAction(game,'create','host',now,'Host');
   applyAction(game,'join','guest',now,'Guest');
+  readyAll(game,now+1000);
   applyAction(game,'start','host',now+1000);
   game.letter='ฟ';
   game.categories=['bird','animal'];

@@ -1,5 +1,6 @@
 import { WORD_BANK } from './dictionary.ts';
-import { canonicalAnswer, validRoundAnswer, roundCategory, roundLetter, wordInitialForCategory, type Match } from './logic.ts';
+import { canonicalAnswer, validRoundAnswer, roundCategory, roundLetter, wordInitialForCategory, gameMode, type Match } from './logic.ts';
+import {isPartyMode} from './party-types.ts';
 
 /**
  * A single, transactional record per category in a finished round.
@@ -49,6 +50,7 @@ export function rarityGroup(letter: string, category: string): string {
 
 /** Match settlement is the ONLY source of rarity observations, never drafts. */
 export function roundRarityObservations(before: Match | null, after: Match, now: number): RarityObservation[] {
+  if(isPartyMode(gameMode(after.settings))||gameMode(after.settings)==='tail')return [];
   if (!before || before.phase !== 'playing' || after.phase !== 'review' ||
       after.history.length !== before.history.length + 1) return [];
   const round = after.history.at(-1);

@@ -758,3 +758,71 @@ h1, h2, h3 { font-family: 'Kanit', 'Prompt', sans-serif; }
   *, *::before, *::after { scroll-behavior: auto !important; animation: none !important; transition: none !important; }
   .primary-btn:hover:not(:disabled) { transform: none; }
 }
+
+/* Eight modes, one clear route: choose, learn, acknowledge, then play. */
+.game-mode-picker { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.game-mode-option, .lobby-settings .game-mode-option, .help-modal .game-mode-option { min-height: 98px; padding: 14px 12px; flex-direction: row; align-items: flex-start; gap: 10px; }
+.mode-option-copy { min-width: 0; padding-right: 5px; }
+.mode-option-copy strong, .game-mode-option > strong { font-size: 17px; line-height: 1.5; }
+.mode-option-copy small, .game-mode-option > small { font-size: 13px; line-height: 1.7; }
+.mode-check { display: none; }
+.mode-symbol { flex: none; }
+.game-mode-option.active .mode-symbol { background: var(--primary); color: #fff; }
+.game-mode-option:disabled { cursor: wait; opacity: .65; }
+.mode-preview { padding: 16px; }
+.mode-preview p { font-size: 14px; }
+.mode-preview .mode-example { font-size: 14px; line-height: 1.8; }
+.mode-preview .mode-illustration { margin-bottom: 14px; }
+.lobby-view { text-align: left; }
+.lobby-learning-heading { display: flex; gap: 15px; align-items: flex-start; margin-bottom: 22px; }
+.lobby-learning-heading h2 { margin: 5px 0 8px; font-size: 26px; }
+.lobby-learning-heading > div { min-width: 0; }
+.lobby-learning-heading p:last-child { margin: 0; color: #5c6e88; font-size: 14px; line-height: 1.8; }
+.lobby-learning-icon { flex: none; display: grid; place-items: center; width: 45px; height: 45px; border-radius: 13px; color: #3a59bd; background: #eaf0ff; font-size: 25px; }
+.lobby-room-settings { margin-top: 26px; padding: 0 17px; border: 1px solid var(--line); border-radius: 14px; }
+.lobby-room-settings > summary { min-height: 54px; padding: 15px 0; cursor: pointer; font-size: 16px; font-weight: 500; }
+.lobby-room-settings > summary > span { color: #5f7294; font-weight: 400; font-size: 14px; margin-left: 8px; }
+.lobby-room-settings .lobby-settings { margin: 0; padding: 17px 0 4px; border-top: 1px solid var(--line); }
+.lobby-settings .game-mode-picker { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.lobby-settings .mode-option-copy { padding: 0; }
+.settings-grid { grid-template-columns: repeat(auto-fit,minmax(120px,1fr)); }
+.settings-mode-note { font-size: 14px; line-height: 1.8; color: #65728b; }
+.lobby-host-caption { color: #5f6f88; font-size: 14px; line-height: 1.8; margin: 23px 0; }
+.lobby-readiness { margin-top: 22px; padding: 18px; border-radius: 14px; background: #f0f5ff; text-align: center; }
+.lobby-readiness > strong { color: #3758b1; font-size: 19px; font-weight: 500; }
+.lobby-readiness p { font-size: 14px; color: #5f708e; line-height: 1.7; margin: 8px 0 0; }
+.lobby-ready-note { font-size: 14px; }
+.lobby-start-dock { padding-top: 19px; pointer-events: none; }
+.lobby-start-dock .lobby-ready-note { font-size: 13px; }
+.lobby-unready { pointer-events: auto; min-height: 36px; border: none; border-radius: 8px; padding: 4px 14px; background: #f6f5f1ed; color: #56667f; text-decoration: underline; text-underline-offset: 3px; font-size: 14px; }
+.guest-ready-confirmation { width: min(420px,100%); padding: 15px 20px; border-radius: 13px; background: #e3f3e9; border: 1px solid #b8ddca; text-align: center; color: #29694e; font-size: 16px; }
+.game-layout-owner-lobby { padding-bottom: 185px; }
+.ready-state { color: #718098; background: #edf0f5; border-radius: 50%; width: 27px; height: 27px; text-align: center; line-height: 27px; }
+.ready-state.is-ready { background: #e0f4e9; color: #267050; }
+.help-modal { width: min(780px,100%); }
+.help-modal .game-tutorial { margin-top: 23px; }
+.help-intro, .help-note, .help-start-note { font-size: 14px; }
+.rules-score-row, .rules-card > div:not(.rules-icon) { font-size: 14px; }
+.rules-score-row strong, .rules-card strong { font-size: 15px; }
+.rules-card p, .rules-note { font-size: 13px; }
+.score-list .player-info span { font-size: 13px; }
+@media (max-width: 600px) {
+  .game-mode-option, .lobby-settings .game-mode-option, .help-modal .game-mode-option { min-height: 105px; padding: 12px 10px; gap: 9px; }
+  .mode-symbol { width: 28px; height: 30px; font-size: 20px; }
+  .mode-option-copy strong, .game-mode-option > strong { font-size: 16px; }
+  .mode-option-copy small, .game-mode-option > small { font-size: 13px; }
+  .lobby-learning-heading { gap: 11px; }
+  .lobby-learning-heading h2 { font-size: 23px; }
+  .lobby-learning-icon { width: 36px; height: 36px; font-size: 22px; }
+  .lobby-room-settings { padding-inline: 13px; }
+  .lobby-room-settings .game-mode-picker { grid-template-columns: 1fr; }
+  .lobby-room-settings .game-mode-option { min-height: 70px; }
+  .lobby-room-settings > summary > span { display: block; margin: 4px 0 0 19px; }
+}
+@media (max-width: 370px) {
+  .game-mode-option, .help-modal .game-mode-option { flex-direction: column; min-height: 130px; gap: 7px; }
+  .lobby-room-settings .game-mode-option { flex-direction: row; min-height: 78px; }
+  .lobby-learning-heading { display: block; }
+  .lobby-learning-icon { margin-bottom: 12px; }
+  .lobby-start-dock .lobby-ready-note { font-size: 12px; }
+}
