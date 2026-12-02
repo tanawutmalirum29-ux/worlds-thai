@@ -24,8 +24,9 @@ import { synonymExamplesForRound } from './word-insights.ts';
 import { encodeGamePayload } from './rooms';
 import {createRoomSettingsSaver,type RoomSettingsSaver,type RoomSettingSaveStatus} from './room-settings-saver.ts';
 import {
-  CURRENT_BUILD_ID,BUILD_CHECK_INTERVAL_MS,VERSION_QUERY_KEY,
-  parseDeployedBuild,isNewerBuild,safeToAutoUpdate,buildRefreshUrl
+  CURRENT_BUILD_ID,BUILD_CHECK_INTERVAL_MS,LAST_UPDATE_KEY,
+  parseDeployedBuild,isNewerBuild,safeToAutoUpdate,buildRefreshUrl,
+  requestedBuild,shouldAutoRefresh,successfulRefreshUrl
 } from './auto-update.ts';
 
 const LABELS: Record<string,string> = {
@@ -115,6 +116,10 @@ function App(){
   const [pendingBuild,setPendingBuild]=useState<string|null>(null);
   const pendingBuildRef=useRef<string|null>(null);
   const navigatingToBuildRef=useRef(false);
+  const [updateStatus,setUpdateStatus]=useState<'idle'|'navigating'|'retry'|'blocked'|'error'|'updated'>('idle');
+  const updateNavigationTimerRef=useRef<number|null>(null);
+  const updateRetryRef=useRef(0);
+  const attemptedBuildRef=useRef<string|null>(null);
   const leavingRef=useRef(false);
   const [me,setMe] = useState('');
   const [answers,setAnswers] = useState<Record<string,string>>({});
@@ -165,24 +170,67 @@ function App(){
   const draftTimerRef=useRef<ReturnType<typeof setTimeout>|null>(null);
   const draftInFlightRef=useRef(false);
   useEffect(()=>()=>{if(draftTimerRef.current)clearTimeout(draftTimerRef.current);},[]);
-  // Remove the one-time HTML-cache bypass query after the refreshed page boots.
+  // Only remove the cache-bypass URL after the intended build actually boots.
+  // If a CDN returned the old bundle, keep the target so we can show a retry
+  // rather than entering an automatic reload loop.
   useEffect(()=>{
-    const url=new URL(window.location.href);
-    if(!url.searchParams.has(VERSION_QUERY_KEY))return;
-    url.searchParams.delete(VERSION_QUERY_KEY);
-    window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash);
+    const href=window.location.href;
+    const target=requestedBuild(href);
+    if(!target||!CURRENT_BUILD_ID)return;
+    const clean=successfulRefreshUrl(href,CURRENT_BUILD_ID);
+    if(clean){
+      window.history.replaceState(window.history.state,'',clean);
+      setUpdateStatus('updated');
+      return;
+    }
+    pendingBuildRef.current=target;
+    setPendingBuild(target);
+    setUpdateStatus('retry');
   },[]);
-  const applyGameUpdate=useCallback((build:string)=>{
-    if(navigatingToBuildRef.current || document.hidden ||
-      !safeToAutoUpdate(roomRef.current,localStorage.getItem('khamwai-active-room'),
-        workingRef.current||leavingRef.current||draftInFlightRef.current))return false;
-    try{
-      if(sessionStorage.getItem('khamwai-last-auto-update')===build)return false;
-      sessionStorage.setItem('khamwai-last-auto-update',build);
-    }catch{/* Safari private mode may block storage. */}
+  useEffect(()=>{
+    if(updateStatus!=='updated')return;
+    const timer=window.setTimeout(()=>setUpdateStatus('idle'),3600);
+    return()=>window.clearTimeout(timer);
+  },[updateStatus]);
+  useEffect(()=>()=>{if(updateNavigationTimerRef.current!==null)window.clearTimeout(updateNavigationTimerRef.current);},[]);
+  const applyGameUpdate=useCallback((build:string,manual=false)=>{
+    if(!isNewerBuild(CURRENT_BUILD_ID,build))return false;
+    if(navigatingToBuildRef.current)return false;
+    let savedRoom:string|null=null;
+    try{savedRoom=localStorage.getItem('khamwai-active-room');}catch{/* Use in-memory room state if storage is unavailable. */}
+    if(document.hidden||!safeToAutoUpdate(roomRef.current,savedRoom,
+        workingRef.current||leavingRef.current||draftInFlightRef.current)){
+      setUpdateStatus('blocked');
+      return false;
+    }
+    let previousAttempt=attemptedBuildRef.current;
+    try{previousAttempt=sessionStorage.getItem(LAST_UPDATE_KEY)||previousAttempt;}catch{/* The URL and in-memory guard still work. */}
+    if(!manual&&!shouldAutoRefresh(window.location.href,previousAttempt,build)){
+      setUpdateStatus('retry');
+      return false;
+    }
+    attemptedBuildRef.current=build;
+    try{sessionStorage.setItem(LAST_UPDATE_KEY,build);}catch{/* Safari private mode may block storage. */}
     navigatingToBuildRef.current=true;
-    window.location.replace(buildRefreshUrl(window.location.href,build));
-    return true;
+    setUpdateStatus('navigating');
+    // Manual retries use a fresh cache key, including after a failed auto attempt.
+    const nonce=manual?Date.now().toString(36)+'-'+(++updateRetryRef.current):undefined;
+    if(updateNavigationTimerRef.current!==null)window.clearTimeout(updateNavigationTimerRef.current);
+    updateNavigationTimerRef.current=window.setTimeout(()=>{
+      navigatingToBuildRef.current=false;
+      updateNavigationTimerRef.current=null;
+      setUpdateStatus('retry');
+    },8000);
+    try{
+      window.location.replace(buildRefreshUrl(window.location.href,build,nonce));
+      return true;
+    }catch{
+      if(updateNavigationTimerRef.current!==null)window.clearTimeout(updateNavigationTimerRef.current);
+      updateNavigationTimerRef.current=null;
+      navigatingToBuildRef.current=false;
+      setUpdateStatus('error');
+      return false;
+    }
   },[]);
   // Check the static manifest directly, not the multiplayer game state.
   // Resume immediately after a backgrounded mobile tab is brought forward.
@@ -200,6 +248,11 @@ function App(){
           pendingBuildRef.current=deployed;
           setPendingBuild(deployed);
           applyGameUpdate(deployed!);
+        }else if(!disposed&&deployed===CURRENT_BUILD_ID&&pendingBuildRef.current&&
+                 !requestedBuild(window.location.href)){
+          pendingBuildRef.current=null;
+          setPendingBuild(null);
+          setUpdateStatus('idle');
         }
       }catch{/* Offline clients retain the running game and retry later. */}
       finally{inFlight=false;}
@@ -219,7 +272,7 @@ function App(){
   },[applyGameUpdate]);
   useEffect(()=>{
     if(!game&&pendingBuild)applyGameUpdate(pendingBuild);
-  },[game,pendingBuild,applyGameUpdate]);
+  },[game,pendingBuild,working,applyGameUpdate]);
   // Keep short audio feedback outside the page flow, including repeated notices.
   useEffect(()=>{
     if(!audioNotice)return;
@@ -231,7 +284,8 @@ function App(){
     const audio = new GameAudio(audioMuted);
     audioRef.current = audio;
     const unlock = () => audio.unlock();
-    const visibility = () => audio.setHidden(document.hidden);
+    const visibility = () => { audio.setHidden(document.hidden); };
+    const recoverAudio = () => { if(!document.hidden)audio.recover(); };
     // One delegated listener covers every current/future UI button, including
     // dynamically rendered room cards and popups, without per-key typing noise.
     const pointerFeedback = (event:PointerEvent) => {
@@ -259,6 +313,8 @@ function App(){
     document.addEventListener('keydown',unlock);
     document.addEventListener('keydown',keyboardFeedback);
     document.addEventListener('visibilitychange',visibility);
+    window.addEventListener('focus',recoverAudio);
+    window.addEventListener('pageshow',recoverAudio);
     return()=>{
       document.removeEventListener('pointerdown',pointerFeedback,true);
       document.removeEventListener('pointerdown',unlock);
@@ -267,6 +323,8 @@ function App(){
       document.removeEventListener('keydown',unlock);
       document.removeEventListener('keydown',keyboardFeedback);
       document.removeEventListener('visibilitychange',visibility);
+      window.removeEventListener('focus',recoverAudio);
+      window.removeEventListener('pageshow',recoverAudio);
       audio.dispose();audioRef.current=null;
     };
   },[]);
@@ -964,13 +1022,13 @@ function App(){
   };
   return <div className={game?'app-shell':`app-shell home-shell${homeViewport.keyboardOpen?' home-keyboard-open':''}${homeViewport.tiny?' home-viewport-tiny':''}`} style={game?undefined:homeViewport.style}>
     <header className={playing?'topbar container topbar-playing':'topbar container'}>
-      <a href="/" className="logo" aria-label="คำไว หน้าหลัก" onClick={event=>{if(game){event.preventDefault();openerRef.current=event.currentTarget;setExitConfirm(true);}}}><span className="logo-mark">ค</span><span>คำ<span className="logo-accent">ไว</span><small>THAI WORD PARTY</small></span></a>
+      <a href="/" className="logo" aria-label="คำไว หน้าหลัก" onClick={event=>{event.preventDefault();if(game){openerRef.current=event.currentTarget;setExitConfirm(true);}}}><span className="logo-mark">ค</span><span>คำ<span className="logo-accent">ไว</span><small>THAI WORD PARTY</small></span></a>
       <div className="top-actions"><ConnectionStatus status={status}/><button type="button" className="sound-toggle" aria-label={audioMuted?'เปิดเสียงเพลงและเอฟเฟกต์':'ปิดเสียงเพลงและเอฟเฟกต์'} aria-pressed={!audioMuted} title={audioMuted?'เปิดเสียง':'ปิดเสียง'} onClick={toggleAudio}><SoundIcon muted={audioMuted}/><span className="sound-button-text">{audioMuted?'เปิดเสียง':'ปิดเสียง'}</span></button><button type="button" className="ghost-btn" onClick={event=>openHelp(event.currentTarget)}><span className="help-dot" aria-hidden="true">?</span> วิธีเล่น</button></div>
     </header>
-    {pendingBuild?<div className="game-update-notice" role="status" aria-live="polite">
+    {pendingBuild||updateStatus==='updated'?<div className="game-update-notice" role="status" aria-live="polite">
       <span className="game-update-mark" aria-hidden="true">↻</span>
-      <span>{game?'เกมมีเวอร์ชันใหม่ · จะอัปเดตอัตโนมัติหลังออกจากห้อง':'พบเกมเวอร์ชันใหม่ · กำลังอัปเดตอัตโนมัติ'}</span>
-      {!game?<button type="button" onClick={()=>applyGameUpdate(pendingBuild)}>อัปเดตตอนนี้</button>:null}
+      <span>{!pendingBuild?'อัปเดตเว็บแล้ว':game?'มีเวอร์ชันใหม่ · อัปเดตหลังออกจากห้อง':updateStatus==='navigating'?'กำลังโหลดเวอร์ชันใหม่…':updateStatus==='retry'?'ยังได้เวอร์ชันเดิม · ลองโหลดใหม่ได้':updateStatus==='error'?'โหลดไม่สำเร็จ · ลองใหม่ได้':updateStatus==='blocked'?'รอการเชื่อมต่อห้องเสร็จก่อน':'มีเวอร์ชันใหม่ พร้อมอัปเดต'}</span>
+      {pendingBuild&&!game?<button type="button" disabled={updateStatus==='navigating'||working} onClick={()=>applyGameUpdate(pendingBuild,true)}>{updateStatus==='navigating'?'กำลังโหลด…':updateStatus==='retry'||updateStatus==='error'?'ลองใหม่':'อัปเดตตอนนี้'}</button>:null}
     </div>:null}
     <div className="audio-toast-region" aria-live="polite" aria-atomic="true">{audioNotice?<p className="audio-notice" role="status">{audioNotice.message}</p>:null}</div>
     <main className={game?'container':'container home-main'}>

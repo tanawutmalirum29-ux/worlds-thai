@@ -50,6 +50,15 @@ export class GameAudio {
   private interval: ReturnType<typeof setInterval> | null = null;
   private media: HTMLAudioElement | null = null;
   private musicSource: AudioBufferSourceNode | null = null;
+  private musicGain: GainNode | null = null;
+  private mediaPending = false;
+  private mediaPreferred = false;
+  private musicOffset = 0;
+  private phaseAt = 0;
+  private phaseRate = 1;
+  private activated = false;
+  private resumeRequestedAt = 0;
+  private mediaRequestedAt = 0;
   private musicUrl: string | null = null;
   private testUrl: string | null = null;
   private clickUrl: string | null = null;
@@ -72,10 +81,14 @@ export class GameAudio {
   /** Must be called in a real touchstart/click/keydown gesture on iOS. */
   unlock(): void {
     if (this.disposed || this.muted || this.hidden) return;
-    // A native looping buffer avoids HTML media decoder gaps. If Web Audio
-    // is still locked (notably on iOS), start the media fallback inside the
-    // actual gesture, then preserve its playhead if the context resumes.
+    this.activated = true;
     try {
+      if (this.context?.state === 'closed') {
+        this.stopBufferMusic();
+        this.context.removeEventListener?.('statechange', this.onContextState);
+        this.context = null;
+        this.master = null;
+      }
       if (!this.context) {
         const context = this.makeContext();
         const master = context.createGain();
@@ -83,31 +96,98 @@ export class GameAudio {
         master.connect(context.destination);
         this.context = context;
         this.master = master;
+        context.addEventListener?.('statechange', this.onContextState);
       }
       const context = this.context;
-      if (context.state === 'running' && this.startBufferMusic()) return;
-      if (context.state !== 'running') {
+      if (context.state === 'running') {
+        this.resumeRequestedAt = 0;
+        if (this.mediaPreferred) {
+          this.startMediaMusic();
+          return;
+        }
+        this.cancelPendingMedia();
+        if (this.startBufferMusic()) return;
+      } else {
+        // A normal app pause keeps the native source and its exact playhead.
+        // An OS interruption can leave resume() pending indefinitely. Try a
+        // single media fallback in the gesture if the context is interrupted,
+        // or a previous resume has been stalled for more than 350 ms.
+        const now = Date.now();
+        const stalled = this.resumeRequestedAt > 0 && now - this.resumeRequestedAt > 350;
+        if (!this.resumeRequestedAt) this.resumeRequestedAt = now;
+        const interrupted = String(context.state) === 'interrupted';
         void context.resume().then(() => {
-          if (this.context === context && context.state === 'running') this.startBufferMusic();
-        }).catch(() => {});
+          if (this.context !== context || this.disposed || this.muted || this.hidden) return;
+          if (context.state === 'running') this.onContextState();
+        }).catch(() => {
+          if (this.context !== context || this.disposed || this.muted || this.hidden) return;
+          this.startMediaMusic();
+        });
+        if (this.musicSource && !interrupted && !stalled && !this.mediaPending) return;
       }
-      // A suspended existing source keeps its playhead; resume, never restart it.
-      if (this.musicSource) return;
-    } catch { /* HTML media still works if Web Audio is unavailable. */ }
+    } catch { /* HTML media remains available if Web Audio cannot start. */ }
     this.startMediaMusic();
   }
+
+  /** Focus/visibility events may recover already-authorized audio, but cannot
+   * replace the initial real gesture required by mobile autoplay policies. */
+  recover(): void {
+    if (this.activated) this.unlock();
+  }
+
+  private cancelPendingMedia(): void {
+    if (!this.mediaPending) return;
+    this.mediaAttempt++;
+    this.mediaPending = false;
+    this.mediaRequestedAt = 0;
+    this.media?.pause();
+    if (this.musicGain) this.musicGain.gain.value = 1;
+  }
+
+  private readonly onContextState = (): void => {
+    if (this.disposed || this.muted || this.hidden || !this.context) return;
+    if (this.context.state === 'running') {
+      this.resumeRequestedAt = 0;
+      // A confirmed media fallback remains the owner of the music session.
+      // An unresolved play() must not keep a recovered native source muted.
+      if (!this.mediaPreferred) {
+        this.cancelPendingMedia();
+        if (!this.startBufferMusic()) this.startMediaMusic();
+      }
+    } else if (this.activated) {
+      this.recover();
+    }
+  };
 
   private musicRate(): number {
     return this.urgent ? 1.10 : this.scene === 'playing' ? 1.04 : 1;
   }
 
+  private nativePosition(): number {
+    const duration = this.musicSource?.buffer?.duration;
+    if (!duration || !this.context) return this.musicOffset;
+    return (this.musicOffset + Math.max(0, this.context.currentTime - this.phaseAt) * this.phaseRate) % duration;
+  }
+
+  private stopBufferMusic(): void {
+    if (!this.musicSource) return;
+    this.musicOffset = this.nativePosition();
+    const source = this.musicSource;
+    this.musicSource = null;
+    source.onended = null;
+    try { source.stop(); } catch { /* Already stopped. */ }
+    source.disconnect();
+    this.musicGain?.disconnect();
+    this.musicGain = null;
+  }
+
   private startBufferMusic(): boolean {
-    if (this.disposed || this.muted || this.hidden) return false;
+    if (this.disposed || this.muted || this.hidden || this.mediaPending || this.mediaPreferred) return false;
     const context = this.context, master = this.master;
     if (!context || !master || context.state !== 'running' ||
         typeof context.createBuffer !== 'function' || typeof context.createBufferSource !== 'function') return false;
     if (this.musicSource) return true;
-    let source: AudioBufferSourceNode | null = null;
+    let source: AudioBufferSourceNode | null = null, gain: GainNode | null = null;
     try {
       const pcm = getMusicPcm();
       const buffer = context.createBuffer(1, pcm.length, MUSIC_SAMPLE_RATE);
@@ -118,28 +198,62 @@ export class GameAudio {
       source.loopStart = 0;
       source.loopEnd = buffer.duration;
       source.playbackRate.value = this.musicRate();
-      source.connect(master);
-      const mediaTime = this.media?.currentTime ?? 0;
-      const offset = Number.isFinite(mediaTime) ? Math.max(0, mediaTime) % buffer.duration : 0;
+      gain = context.createGain();
+      gain.gain.value = 1;
+      source.connect(gain);
+      gain.connect(master);
+      const offset = Number.isFinite(this.musicOffset) ? Math.max(0, this.musicOffset) % buffer.duration : 0;
       source.start(0, offset);
       this.musicSource = source;
+      this.musicGain = gain;
+      this.musicOffset = offset;
+      this.phaseAt = context.currentTime;
+      this.phaseRate = this.musicRate();
+      source.onended = () => {
+        if (this.musicSource !== source || this.disposed) return;
+        this.stopBufferMusic();
+        if (!this.hidden && !this.muted) this.unlock();
+      };
       this.mediaAttempt++;
+      this.mediaPending = false;
       this.media?.pause();
       this.stopMusic();
       return true;
     } catch {
       source?.disconnect();
+      gain?.disconnect();
       return false;
     }
   }
 
   private startMediaMusic(): void {
-    if (this.musicSource) return;
+    if (this.disposed || this.muted || this.hidden) return;
+    if (this.musicSource && this.context?.state === 'running') return;
+    if (this.mediaPending) {
+      if (Date.now() - this.mediaRequestedAt < 1500) return;
+      // A stalled media play promise must not permanently block later gestures.
+      this.cancelPendingMedia();
+    }
     if (typeof Audio === 'undefined' || typeof URL === 'undefined' ||
         typeof URL.createObjectURL !== 'function') {
-      this.startSynthMusic(); // Node tests and browsers without media support
+      if (!this.musicSource) this.startSynthMusic();
       return;
     }
+    const failed = (attempt: number) => {
+      if (attempt !== this.mediaAttempt || this.disposed || this.muted || this.hidden) return;
+      this.mediaPending = false;
+      this.mediaRequestedAt = 0;
+      if (this.media && !this.media.paused) {
+        this.mediaPreferred = true;
+        this.stopBufferMusic();
+        this.stopMusic();
+        return;
+      }
+      this.mediaPreferred = false;
+      if (this.musicGain) this.musicGain.gain.value = 1;
+      if (this.context?.state === 'running' && this.startBufferMusic()) return;
+      if (!this.musicSource) this.startSynthMusic();
+    };
     try {
       if (!this.media) {
         this.musicUrl = URL.createObjectURL(synthesizeMusicWav());
@@ -147,35 +261,51 @@ export class GameAudio {
         media.loop = true;
         media.preload = 'auto';
         media.volume = 0.88;
+        media.addEventListener('pause', () => {
+          if (this.media !== media || this.disposed || this.muted || this.hidden ||
+              this.musicSource || this.mediaPending || !this.mediaPreferred) return;
+          // A phone may unexpectedly pause its media session. Retry on the
+          // event and again on the next real gesture if autoplay rejects it.
+          this.startMediaMusic();
+        });
         this.media = media;
       }
       this.media.playbackRate = this.musicRate();
+      if (this.musicSource) {
+        const offset = this.nativePosition();
+        try { this.media.currentTime = offset; } catch { /* Metadata may not be loaded yet. */ }
+        // Never let two music backends play audibly at the same time.
+        if (this.musicGain) this.musicGain.gain.value = 0;
+      }
       if (!this.media.paused) {
+        this.mediaPreferred = true;
+        this.stopBufferMusic();
         this.stopMusic();
         return;
       }
       const attempt = ++this.mediaAttempt;
+      this.mediaPending = true;
+      this.mediaRequestedAt = Date.now();
       const started = this.media.play(); // synchronous invocation inside real gesture
-      if (started && typeof started.then === 'function') {
-        void started.then(() => {
-          if (this.disposed || this.muted || this.hidden || this.musicSource) {
-            this.media?.pause();
-            return;
-          }
-          // Multiple touch/pointer/click events may race on mobile. A stale
-          // resolved play() must NEVER pause a newer successful playback.
-          if (attempt !== this.mediaAttempt) return;
-          this.stopMusic();
-        }).catch(() => {
-          if (this.disposed || attempt !== this.mediaAttempt || this.muted || this.hidden) return;
-          if (this.media && !this.media.paused) { this.stopMusic(); return; }
-          this.startSynthMusic();
-        });
-      } else {
+      const success = () => {
+        if (this.disposed || this.muted || this.hidden) {
+          this.media?.pause();
+          return;
+        }
+        if (attempt !== this.mediaAttempt) return;
+        this.mediaPending = false;
+        this.mediaRequestedAt = 0;
+        this.mediaPreferred = true;
+        this.stopBufferMusic();
         this.stopMusic();
+      };
+      if (started && typeof started.then === 'function') {
+        void started.then(success).catch(() => failed(attempt));
+      } else {
+        success();
       }
     } catch {
-      this.startSynthMusic();
+      failed(this.mediaAttempt);
     }
   }
 
@@ -207,6 +337,10 @@ export class GameAudio {
     this.muted = muted;
     if (muted) {
       this.mediaAttempt++;
+      this.mediaPending = false;
+      this.mediaRequestedAt = 0;
+      this.resumeRequestedAt = 0;
+      if (this.musicGain) this.musicGain.gain.value = 1;
       this.media?.pause();
       this.stopMusic();
       if (this.context) void this.context.suspend().catch(() => {});
@@ -220,11 +354,15 @@ export class GameAudio {
     this.hidden = hidden;
     if (hidden) {
       this.mediaAttempt++;
+      this.mediaPending = false;
+      this.mediaRequestedAt = 0;
+      this.resumeRequestedAt = 0;
+      if (this.musicGain) this.musicGain.gain.value = 1;
       this.media?.pause();
       this.stopMusic();
       if (this.context) void this.context.suspend().catch(() => {});
     } else {
-      this.unlock();
+      this.recover();
     }
   }
 
@@ -239,6 +377,9 @@ export class GameAudio {
     if (rate !== previousRate) {
       if (this.media) this.media.playbackRate = rate;
       if (this.musicSource && this.context) {
+        this.musicOffset = this.nativePosition();
+        this.phaseAt = this.context.currentTime;
+        this.phaseRate = rate;
         this.musicSource.playbackRate.setTargetAtTime(rate, this.context.currentTime, 0.18);
       }
     }
@@ -319,6 +460,10 @@ export class GameAudio {
   private playMediaClick(): void {
     if (this.disposed || this.muted || this.hidden || typeof Audio === 'undefined' ||
         typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return;
+    // A second HTMLAudioElement can steal the music session on mobile.
+    // When the shared Web Audio context is not running, prioritize keeping
+    // the soundtrack alive over a click cue; Web Audio cues resume with it.
+    if (this.musicSource || this.media || this.mediaPending || this.interval) return;
     try {
       if (!this.clickUrl) this.clickUrl = URL.createObjectURL(synthesizeClickWav());
       const click = new Audio(this.clickUrl);
@@ -361,7 +506,6 @@ export class GameAudio {
   private schedule(): void {
     const context = this.context;
     if (!context || this.muted || this.hidden || context.state !== 'running') return;
-    if (this.scene === 'playing' && this.remaining <= 0) return;
     if (this.nextNoteAt < context.currentTime || this.nextNoteAt > context.currentTime + 1) {
       this.nextNoteAt = context.currentTime + 0.025;
     }
@@ -408,11 +552,8 @@ export class GameAudio {
     if (this.disposed) return;
     this.disposed = true;
     this.mediaAttempt++;
-    if (this.musicSource) {
-      try { this.musicSource.stop(); } catch { /* Already stopped. */ }
-      this.musicSource.disconnect();
-      this.musicSource = null;
-    }
+    this.mediaPending = false;
+    this.stopBufferMusic();
     this.media?.pause();
     this.media?.removeAttribute('src');
     this.media?.load();
@@ -427,6 +568,9 @@ export class GameAudio {
     const context = this.context;
     this.context = null;
     this.master = null;
-    if (context) void context.close().catch(() => {});
+    if (context) {
+      context.removeEventListener?.('statechange', this.onContextState);
+      void context.close().catch(() => {});
+    }
   }
 }
