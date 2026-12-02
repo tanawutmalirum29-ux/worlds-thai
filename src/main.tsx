@@ -1,9 +1,11 @@
 import { StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { TailModeView, TailFinalView } from './tail-mode-view.tsx';
-import { ConnectionStatus, FinalPodium, GameHelp, GameModePicker, ModePreview, RulesCard, Scoreboard, WelcomeIntro } from './game-ui.tsx';
+import { ConnectionStatus, FinalPodium, GameHelp, GameModePicker, ModePreview, RulesCard, Scoreboard } from './game-ui.tsx';
 import { CATEGORY_PREFIX_HINTS } from './category-hints.ts';
-import { GAME_MODE_CONTENT, GAME_MODES } from './game-content.ts';
+import { GAME_MODE_CONTENT, GAME_MODES, roomRuleSummary } from './game-content.ts';
 import { GameTutorial } from './game-tutorial.tsx';
+import { HomeScreen } from './home-screen.tsx';
+import { useHomeViewport } from './home-viewport.ts';
 import { PartyModeView, PartyRoundReview } from './party-mode-view.tsx';
 import type { Game, GameSettings, Player, PublicRoom } from './game-types.ts';
 import { checkPartyAnswer } from '../amplify/functions/game/party-modes.ts';
@@ -12,6 +14,7 @@ import { Amplify } from 'aws-amplify';
 import { generateClient } from 'aws-amplify/data';
 import './style.css';
 import './tail-mode.css';
+import './home-screen.css';
 import { GameAudio, readAudioMuted, writeAudioMuted, type AudioScene } from './audio.ts';
 import { validRoundAnswer,normalizeAnswer,tailWordStatus } from '../amplify/functions/game/logic.ts';
 import {checkAnswerFeedback,type AnswerFeedback} from './answer-feedback.ts';
@@ -58,14 +61,6 @@ const SETTINGS_CHOICES:{field:SettingKey;label:string;unit:string;options:number
 ];
 function settingsEqual(a:GameSettings,b:GameSettings){
   return a.rounds===b.rounds && a.categories===b.categories && a.seconds===b.seconds && (a.mode||'letter')===(b.mode||'letter');
-}
-function roomRuleSummary(settings:GameSettings){
-  const mode=settings.mode||'letter';
-  if(mode==='tail')return `ผลัดกันต่อคำ · ${settings.seconds} วินาที / คน`;
-  if(mode==='detective')return `${settings.rounds} รอบ · 3 เบาะแส / รอบ · ${settings.seconds} วินาที / เบาะแส`;
-  const words=mode==='letter'?`${settings.categories} หมวด`:mode==='category'?`${settings.categories} คำ`:
-    mode==='bingo'?'เลือก 5 จาก 9 ช่อง':mode==='forbidden'?'3 คำ':mode==='matching'?'ทายใจ 1 คำ':'เป้าหมาย 3 / 5 / 7 คำ';
-  return `${settings.rounds} รอบ · ${words} · ${settings.seconds} วินาที`;
 }
 type Api = any;
 function unpack(value:unknown):any {
@@ -134,6 +129,14 @@ function App(){
   const [help,setHelp] = useState(false);
   const [exitConfirm,setExitConfirm] = useState(false);
   const [choicePopup,setChoicePopup] = useState<SettingKey|null>(null);
+  const [homePanel,setHomePanel] = useState<'mode'|'rules'|null>(null);
+  const homeViewport=useHomeViewport(!game);
+  useLayoutEffect(()=>{
+    if(!game?.roomId)return;
+    // A saved-room rejoin can finish while a home chooser is open.
+    // Dismiss that chooser before the room becomes interactive.
+    setHomePanel(null);setChoicePopup(null);setHelp(false);
+  },[game?.roomId]);
   const [audioMuted,setAudioMuted] = useState(readAudioMuted);
   const [audioNotice,setAudioNotice] = useState<{message:string;sequence:number}|null>(null);
   const audioNoticeSequenceRef=useRef(0);
@@ -269,15 +272,15 @@ function App(){
   },[]);
   // Trap keyboard focus in custom dialogs and allow Escape without native browser UI.
   useEffect(()=>{
-    if(!exitConfirm && !choicePopup && !help)return;
+    if(!exitConfirm && !choicePopup && !help && !homePanel)return;
     const dialog=dialogRef.current;
-    dialog?.querySelector<HTMLElement>('[data-initial-focus]')?.focus();
+    (dialog?.querySelector<HTMLElement>('[data-initial-focus]') || dialog?.querySelector<HTMLElement>('button:not(:disabled)'))?.focus();
     const previousOverflow=document.body.style.overflow;
     document.body.style.overflow='hidden';
     const keyDown=(event:KeyboardEvent)=>{
       if(event.key==='Escape'){
         event.preventDefault();
-        setExitConfirm(false);setChoicePopup(null);setHelp(false);
+        setExitConfirm(false);setChoicePopup(null);setHelp(false);setHomePanel(null);
         openerRef.current?.focus();
       }else if(event.key==='Tab' && dialog){
         const focusable=Array.from(dialog.querySelectorAll<HTMLElement>('button:not(:disabled)'));
@@ -289,7 +292,7 @@ function App(){
     };
     document.addEventListener('keydown',keyDown);
     return()=>{document.removeEventListener('keydown',keyDown);document.body.style.overflow=previousOverflow;};
-  },[exitConfirm,choicePopup,help]);
+  },[exitConfirm,choicePopup,help,homePanel]);
   // A round replaces the taller results view with a shorter answer form.
   // Reserve the previous document height in accept() *before* React commits it,
   // so Safari/Chrome cannot clamp or anchor the current scroll position first.
@@ -828,7 +831,7 @@ function App(){
     finally{workingRef.current=false;setWorking(false);}
   }
   function closeCustomDialog(){
-    setExitConfirm(false);setChoicePopup(null);setHelp(false);
+    setExitConfirm(false);setChoicePopup(null);setHelp(false);setHomePanel(null);
     openerRef.current?.focus();
   }
   function openHelp(button:HTMLButtonElement){
@@ -836,8 +839,15 @@ function App(){
     setHelp(true);
   }
   function openSetting(field:SettingKey,button:HTMLButtonElement){
-    openerRef.current=button;
+    // The compact rules panel is replaced by the numeric picker, not stacked below it.
+    // Its original opener stays mounted so closing the picker can restore focus.
+    if(homePanel!=='rules')openerRef.current=button;
+    setHomePanel(null);
     setChoicePopup(field);
+  }
+  function openHomePanel(panel:'mode'|'rules',button:HTMLButtonElement){
+    openerRef.current=button;
+    setHomePanel(panel);
   }
   function confirmExit(){
     setExitConfirm(false);
@@ -868,15 +878,16 @@ function App(){
     if(choice.field==='categories')return !draftSettings.mode||draftSettings.mode==='letter'||draftSettings.mode==='category';
     return true;
   });
-  const settingsControls=<>
-    <GameModePicker mode={draftSettings.mode} onChange={value=>updateRoomSetting('mode',value)} disabled={working}/>
-    <ModePreview mode={draftSettings.mode}/>
-    <div className="settings-grid">{visibleSettingChoices.map(choice=><div className="settings-choice-field" key={choice.field}>
+  const settingFields=visibleSettingChoices.map(choice=><div className="settings-choice-field" key={choice.field}>
       <span className="settings-choice-label">{settingLabel(choice.field)}</span>
       <button type="button" className="settings-choice-trigger" disabled={working} aria-label={`เลือก${settingLabel(choice.field)} ค่าปัจจุบัน ${draftSettings[choice.field]} ${choice.field==='categories'&&draftSettings.mode==='category'?'คำ':choice.unit}`} aria-haspopup="dialog" aria-expanded={choicePopup===choice.field}
         onClick={e=>openSetting(choice.field,e.currentTarget)}><span>{draftSettings[choice.field]} {choice.field==='categories'&&draftSettings.mode==='category'?'คำ':choice.unit}</span><span className="settings-chevron" aria-hidden="true">⌄</span></button>
-    </div>)}</div>
-    {draftSettings.mode==='detective'?<p className="settings-mode-note">แต่ละรอบมี 3 เบาะแส เบาะแสละ {draftSettings.seconds} วินาที · ผลัดกันเป็นคนใบ้</p>:null}
+    </div>);
+  const settingsControls=<>
+    <GameModePicker mode={draftSettings.mode} onChange={value=>updateRoomSetting('mode',value)} disabled={working}/>
+    <ModePreview mode={draftSettings.mode}/>
+    <div className="settings-grid">{settingFields}</div>
+    {draftSettings.mode==='detective'?<p className="settings-mode-note">แต่ละรอบมีสูงสุด 3 เบาะแส เบาะแสละ {draftSettings.seconds} วินาที · ผลัดกันเป็นคนใบ้</p>:null}
   </>;
   const playing=game?.phase==='playing';
   const isTail=game?.settings.mode==='tail';
@@ -951,7 +962,7 @@ function App(){
     'dead-end':'คำนี้ไม่มีคำให้ผู้เล่นถัดไปต่อได้',
     'repeated':'คำนี้เคยใช้แล้ว · หากส่งจะถูกคัดออกทันที'
   };
-  return <div className="app-shell">
+  return <div className={game?'app-shell':`app-shell home-shell${homeViewport.keyboardOpen?' home-keyboard-open':''}${homeViewport.tiny?' home-viewport-tiny':''}`} style={game?undefined:homeViewport.style}>
     <header className={playing?'topbar container topbar-playing':'topbar container'}>
       <a href="/" className="logo" aria-label="คำไว หน้าหลัก" onClick={event=>{if(game){event.preventDefault();openerRef.current=event.currentTarget;setExitConfirm(true);}}}><span className="logo-mark">ค</span><span>คำ<span className="logo-accent">ไว</span><small>THAI WORD PARTY</small></span></a>
       <div className="top-actions"><ConnectionStatus status={status}/><button type="button" className="sound-toggle" aria-label={audioMuted?'เปิดเสียงเพลงและเอฟเฟกต์':'ปิดเสียงเพลงและเอฟเฟกต์'} aria-pressed={!audioMuted} title={audioMuted?'เปิดเสียง':'ปิดเสียง'} onClick={toggleAudio}><SoundIcon muted={audioMuted}/><span className="sound-button-text">{audioMuted?'เปิดเสียง':'ปิดเสียง'}</span></button><button type="button" className="ghost-btn" onClick={event=>openHelp(event.currentTarget)}><span className="help-dot" aria-hidden="true">?</span> วิธีเล่น</button></div>
@@ -962,39 +973,16 @@ function App(){
       {!game?<button type="button" onClick={()=>applyGameUpdate(pendingBuild)}>อัปเดตตอนนี้</button>:null}
     </div>:null}
     <div className="audio-toast-region" aria-live="polite" aria-atomic="true">{audioNotice?<p className="audio-notice" role="status">{audioNotice.message}</p>:null}</div>
-    <main className="container">
-      {!game ? <div className="welcome-layout">
-        <WelcomeIntro/>
-        <section className="join-card" aria-labelledby="room-title">
-          <div className="card-label">เข้าวงสนุกกัน <span>2–8 คน · {GAME_MODES.length} โหมด</span></div>
-          <div className="room-mode-switch" role="group" aria-label="เลือกวิธีเล่น">
-            <button type="button" className={mode==='create'?'room-mode active':'room-mode'} aria-pressed={mode==='create'} onClick={()=>{setMode('create');setError('');}}>สร้างห้อง</button>
-            <button type="button" className={mode==='join'?'room-mode active':'room-mode'} aria-pressed={mode==='join'} onClick={()=>{setMode('join');setError('');}}>เข้าร่วมห้อง</button>
-          </div>
-          <div className="room-intro"><h2 id="room-title">{mode==='join'?'เข้าห้องเพื่อน':'เปิดห้อง ชวนเพื่อน'}</h2><p className="muted">{mode==='join'?'ใส่ชื่อแล้วเลือกห้องที่กำลังรอ เข้าร่วมได้เลย':'เลือกโหมดที่ชอบ เพื่อนจะเห็นห้องของคุณในรายการ'}</p></div>
-          <div className="nickname-heading"><label htmlFor="nickname">ชื่อเล่นของคุณ</label><small>ไม่เกิน 18 ตัวอักษร</small></div>
-          <input id="nickname" maxLength={18} autoComplete="nickname" enterKeyHint={mode==='create'?'go':'done'} aria-invalid={Boolean(invalidNicknameMessage)} aria-describedby="nickname-validation" value={name} onChange={e=>{setName(e.target.value);setError('');}} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&mode==='create')void join();}} placeholder="ให้เพื่อนรู้ว่าคุณคือใคร" />
-          <p id="nickname-validation" className="nickname-validation-slot" role={invalidNicknameMessage?'alert':undefined}>{invalidNicknameMessage}</p>
-          <div className="room-mode-content">
-          {mode==='join'?<div className="public-room-browser">
-            <div className="public-room-heading"><strong>ห้องที่รอเพื่อน <span className="room-count">{rooms.length}</span></strong><span>อัปเดตอัตโนมัติ</span></div>
-            {roomsError?<p role="alert" className="error-message">โหลดรายชื่อห้องไม่สำเร็จ กำลังลองเชื่อมต่อใหม่</p>:null}
-            {status==='error'?null:roomsLoading?<div className="room-skeletons" role="status" aria-label="กำลังค้นหาห้อง"><div className="room-skeleton"/><div className="room-skeleton"/><p className="notice">กำลังค้นหาห้องของเพื่อน…</p></div>:
-            rooms.length===0&&!roomsError?<div className="empty-rooms"><span className="empty-room-icon" aria-hidden="true">⌂</span><strong>วงนี้ยังว่าง รอคุณเปิดห้อง</strong><p>สร้างห้องแรก แล้วชวนเพื่อนเข้ามาสนุกด้วยกัน</p><button type="button" className="secondary-btn" onClick={()=>{setMode('create');setError('');}}>สร้างห้องใหม่ <span aria-hidden="true">→</span></button></div>:
-            <div className="public-room-list">{rooms.map(room=><div className="public-room-card" key={room.roomId}>
-              <span className="room-avatar" aria-hidden="true">{room.hostName.charAt(0)}</span>
-              <div className="public-room-description"><strong>ห้องของ {room.hostName}</strong><div className="room-tags"><span>{modeLabel(room.settings.mode)}</span><span>{room.playerCount}/8 คน</span></div><small>{roomRuleSummary(room.settings)}</small></div>
-              <button type="button" className="public-room-join" aria-label={`เข้าร่วมห้องของ ${room.hostName}`} disabled={working||status!=='ready'||Boolean(invalidNicknameMessage)} onClick={()=>void join(room.roomId)}>{working?'กำลังเข้า...':'เข้าร่วม'} <span aria-hidden="true">→</span></button>
-            </div>)}</div>}
-          </div>:<div className="settings-panel welcome-settings"><h3>วันนี้เล่นโหมดไหนดี?</h3>
-            {settingsControls}</div>}
-          {mode==='create'?<button type="button" className="primary-btn" disabled={working||status!=='ready'||Boolean(invalidNicknameMessage)} onClick={()=>void join()}>{working?'กำลังเปิดห้อง...':'สร้างห้อง แล้วชวนเพื่อน'} <span aria-hidden="true">→</span></button>:null}
-          </div>
-          {status==='loading'&&mode==='create'?<p className="notice" role="status">กำลังเชื่อมต่อเกม…</p>:null}
-          {error?<p className="error-message" role="alert">{error}</p>:null}
-          {status==='error'?<div className="connection-notice" role="alert"><strong>ยังเชื่อมต่อเกมไม่ได้</strong><p>ตรวจการเชื่อมต่ออินเทอร์เน็ต แล้วลองใหม่อีกครั้ง</p><button type="button" className="secondary-btn" onClick={()=>window.location.reload()}>ลองเชื่อมต่อใหม่</button></div>:null}
-        </section>
-      </div> : <div className={playing?'game-layout game-layout-playing':game.phase==='lobby'?'game-layout game-layout-owner-lobby':'game-layout'}>
+    <main className={game?'container':'container home-main'}>
+      {!game ? <HomeScreen
+        mode={mode} onModeChange={value=>{setMode(value);setError('');}}
+        name={name} onNameChange={value=>{setName(value);setError('');}}
+        invalidNicknameMessage={invalidNicknameMessage} settings={draftSettings} settingFields={settingFields}
+        onOpenModes={button=>openHomePanel('mode',button)} onOpenRules={button=>openHomePanel('rules',button)}
+        modesOpen={homePanel==='mode'} rulesOpen={homePanel==='rules'}
+        rooms={rooms} roomsLoading={roomsLoading} roomsError={roomsError}
+        status={status} working={working} error={error} onJoin={roomId=>void join(roomId)}
+      /> : <div className={playing?'game-layout game-layout-playing':game.phase==='lobby'?'game-layout game-layout-owner-lobby':'game-layout'}>
         <section className="game-main">
           <div className="game-status-row"><div><span className="eyebrow tiny">{modeLabel(game.settings.mode)} <span className="gold-dot" aria-hidden="true">●</span></span><h1 className="game-heading">{game.phase==='lobby'?'ห้องของเรา พร้อมสนุกแล้ว':game.phase==='playing'?'ได้เวลาประลองคำ!':game.phase==='review'?'เฉลยคำตอบรอบนี้':'จบเกมแล้ว!'}</h1></div><button type="button" className="exit-btn" onClick={e=>{openerRef.current=e.currentTarget;setExitConfirm(true);}}>ออกจากเกม ×</button></div>
           {error?<p className="error-message" role="alert">{error}</p>:null}
@@ -1143,6 +1131,15 @@ function App(){
           </button>)}
         </div>
         <p className="custom-popup-footnote">{game?'เปลี่ยนแล้วบันทึกให้อัตโนมัติ ทุกคนในห้องจะเห็นค่าเดียวกัน':'เลือกกติกาให้พร้อม แล้วกดสร้างห้องเพื่อเริ่ม'}</p>
+      </section>
+    </div>:null}
+    {homePanel?<div className="custom-popup-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)closeCustomDialog();}}>
+      <section className={`custom-popup ${homePanel==='mode'?'home-mode-dialog':'home-rules-dialog'}`} ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="home-dialog-title">
+        <div className="custom-popup-title-row"><div><span className="custom-popup-kicker">{homePanel==='mode'?'เล่นด้วยกัน 2–8 คน':'กติกาของห้อง'}</span><h2 id="home-dialog-title">{homePanel==='mode'?'วันนี้เล่นโหมดไหนดี?':modeLabel(draftSettings.mode)}</h2></div>
+          <button type="button" className="custom-popup-close" aria-label="ปิดตัวเลือก" data-initial-focus onClick={closeCustomDialog}>×</button>
+        </div>
+        {homePanel==='mode'?<GameModePicker mode={draftSettings.mode} onChange={value=>{updateRoomSetting('mode',value);closeCustomDialog();}} disabled={working}/>:<div className="settings-grid">{settingFields}</div>}
+        <p className="custom-popup-footnote">{homePanel==='mode'?'เลือกโหมดที่ชอบ แล้วดูภาพวิธีเล่นด้วยกันในห้อง':'ปรับได้ก่อนเริ่มเกม ทุกคนจะเห็นกติกาเดียวกัน'}</p>
       </section>
     </div>:null}
     {help?<GameHelp initialMode={game?.settings.mode||draftSettings.mode} dialogRef={dialogRef} onClose={closeCustomDialog}/>:null}

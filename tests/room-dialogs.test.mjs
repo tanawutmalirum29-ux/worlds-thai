@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const source=readFileSync(new URL('../src/main.tsx',import.meta.url),'utf8');
+const home=readFileSync(new URL('../src/home-screen.tsx',import.meta.url),'utf8');
 const css=readFileSync(new URL('../src/style.css',import.meta.url),'utf8');
 
 test('waiting room teaches everyone the rules and restricts settings and start to the owner',()=>{
@@ -22,8 +23,11 @@ test('exit only leaves the game after custom confirmation',()=>{
 });
 
 test('both room screens use the same CSS selection popup, not OS select',()=>{
-  assert.equal((source.match(/\{settingsControls\}/g)||[]).length,2);
+  assert.match(source,/settingFields=\{settingFields\}/);
+  assert.match(home,/<div className="settings-grid home-settings">\{settingFields\}/);
+  assert.match(source,/<div className="settings-grid">\{settingFields\}/);
   assert.doesNotMatch(source,/<select\b/);
+  assert.doesNotMatch(home,/<select\b/);
   assert.match(source,/SETTINGS_CHOICES\.filter/);
   assert.match(source,/if\(draftSettings\.mode==='tail'\)return choice\.field==='seconds'/);
   assert.match(source,/if\(choice\.field==='categories'\)return !draftSettings\.mode\|\|draftSettings\.mode==='letter'\|\|draftSettings\.mode==='category'/);

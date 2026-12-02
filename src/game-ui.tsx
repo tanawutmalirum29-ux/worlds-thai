@@ -9,7 +9,7 @@ import {
   RARITY_NOTE,
 } from "./game-content.ts";
 
-const MODE_SYMBOLS: Record<GameMode, string> = {
+export const MODE_SYMBOLS: Record<GameMode, string> = {
   letter: "ก",
   category: "▦",
   tail: "↗",

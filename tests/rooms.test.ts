@@ -11,11 +11,14 @@ test('AWSJSON variables use JSON serialization',()=>{
 });
 test('join flow displays public room list and does not require links or codes',()=>{
   const ui=readFileSync(new URL('../src/main.tsx',import.meta.url),'utf8');
+  const home=readFileSync(new URL('../src/home-screen.tsx',import.meta.url),'utf8');
   assert.match(ui,/api\.queries\.listRooms\(/);
   assert.match(ui,/setInterval\(\(\)=>void refreshRooms\(\),3000\)/);
-  assert.match(ui,/onClick=\{\(\)=>void join\(room\.roomId\)\}/);
-  assert.match(ui,/className="public-room-heading"/);
-  assert.match(ui,/rooms.length/);
+  assert.match(home,/onClick=\{\(\) => onJoin\(room\.roomId\)\}/);
+  assert.match(home,/className="public-room-heading"/);
+  assert.match(home,/rooms\.slice\(visiblePage \* pageSize/);
+  assert.match(home,/aria-label="ห้องก่อนหน้า"/);
+  assert.match(home,/aria-label="ห้องถัดไป"/);
   assert.doesNotMatch(ui,/parseInviteUrl|ลิงก์เชิญ|invitation-link|\?match=|onClick=\{share\}/);
 });
 
