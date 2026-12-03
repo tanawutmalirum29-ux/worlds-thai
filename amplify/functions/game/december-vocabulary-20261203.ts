@@ -592,7 +592,6 @@ export const DECEMBER_VOCABULARY_20261203: Readonly<Record<string, readonly stri
     "ผักเบี้ยหิน",
     "ผักโขมหิน",
     "ผักขาเขียด",
-    "ผักกะสัง",
     "ผักโสมไทย",
     "ถั่วฝักดาบ",
     "ถั่วฝักยาวสีม่วง",

@@ -5,10 +5,10 @@ import { DECEMBER_VOCABULARY_20261203 } from '../amplify/functions/game/december
 import { canonicalAnswer, eligibleCategories, normalizeAnswer, validAnswer, validCategoryWord, wordInitialForCategory } from '../amplify/functions/game/logic.ts';
 import { isInappropriateLanguage, isBlockedStandaloneAnswer } from '../amplify/functions/game/moderation.ts';
 
-test('December vocabulary registers 3158 distinct Thai answers across 20 existing categories', () => {
+test('December vocabulary registers 3157 distinct Thai answers across 20 existing categories', () => {
   const batch = Object.entries(DECEMBER_VOCABULARY_20261203);
   assert.equal(batch.length, 20);
-  assert.equal(batch.flatMap(([, words]) => words).length, 3158);
+  assert.equal(batch.flatMap(([, words]) => words).length, 3157);
   const allWords = new Map<string, number>();
   for (const words of Object.values(WORD_BANK)) {
     for (const word of words) {
@@ -45,7 +45,7 @@ test('December vocabulary registers 3158 distinct Thai answers across 20 existin
       if (eligible) playable++;
     }
   }
-  assert.ok(playable >= Math.floor(3158 * 0.9), 'most new answers must be playable in letter-based modes');
+  assert.ok(playable >= Math.floor(3157 * 0.9), 'most new answers must be playable in letter-based modes');
 });
 
 test('December expansion preserves category-specific prefix rules', () => {
