@@ -1,3 +1,4 @@
+import { DECEMBER_VOCABULARY_20261203 } from './december-vocabulary-20261203.ts';
 import { ADDITIONAL_VEHICLES_20261031 } from './additional-vehicles-20261031.ts';
 import { ADDITIONAL_CLOTHING_20261031 } from './additional-clothing-20261031.ts';
 import { FAMILIAR_BIRD_TERMS } from './familiar-bird-terms.ts';
@@ -2462,5 +2463,13 @@ for (const [category, words] of Object.entries(AI2_FOOD_HOME_BATCH_Y)) {
 for (const [category, words] of Object.entries(AI2_FOOD_HOME_BATCH_Z)) {
   if (!Object.prototype.hasOwnProperty.call(WORD_BANK, category))
     throw new Error('Unknown AI-2 batch Z category: ' + category);
+  WORD_BANK[category] = [...new Set([...WORD_BANK[category], ...words])];
+}
+
+// December 2026: explicit category vocabulary, registered before gameplay indexes.
+// Preserve every previous word and existing normalization/scoring rules.
+for (const [category, words] of Object.entries(DECEMBER_VOCABULARY_20261203)) {
+  if (!Object.prototype.hasOwnProperty.call(WORD_BANK, category))
+    throw new Error('Unknown December vocabulary category: ' + category);
   WORD_BANK[category] = [...new Set([...WORD_BANK[category], ...words])];
 }
